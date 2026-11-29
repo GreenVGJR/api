@@ -12,7 +12,7 @@
 		"jsdom": "^31.0.1",
 		"lavalink-client": "^2.11.2",
 		"rusteerio": "^2.0.0",
-		"sharp": "^0.35.5",
+		"sharp": "^0.35.6",
 		"x-client-transaction-id": "^0.3.3"
 	},
 	"scripts": {

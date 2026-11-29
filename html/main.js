@@ -147,10 +147,6 @@ const initSPA = () => {
 
 initSPA();
 
-window.addEventListener("pageshow", (event) => {
-  if (event.persisted) window.location.reload();
-});
-
 let endpoints = {
   search: [],
   suggestion: [],

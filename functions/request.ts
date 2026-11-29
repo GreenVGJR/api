@@ -6005,7 +6005,10 @@ export const TiktokMusicDetail = async function TiktokMusicDetail(query: string)
 	}
 };
 
-export const TiktokSearchVideo = async function TiktokSearchVideo(que: string, limit: number = 1) {
+export const TiktokSearchVideo = async function TiktokSearchVideo(que: string, limit: number = 1, sort_type: number = 0) {
+	if (!que) return null;
+
+	const sortType = Number(sort_type) === 1 ? 1 : 0;
 	if (!que) return null;
 
 	try {
@@ -6020,45 +6023,7 @@ export const TiktokSearchVideo = async function TiktokSearchVideo(que: string, l
 		let lastText = "";
 
 		for (let page = 0; page < 5 && items.length < limit; page++) {
-			const params: Array<[string, string]> = [
-				["WebIdLastTime", String(sess.deviceIdCreate)],
-				["aid", "1340"],
-				["app_language", "en"],
-				["app_name", "tiktok_web"],
-				["browser_language", "en-US"],
-				["browser_name", "Mozilla"],
-				["browser_online", "true"],
-				["browser_platform", "Win32"],
-				["browser_version", TIKTOK_WEB_UA_VERSION],
-				["channel", "tiktok_web"],
-				["cookie_enabled", "true"],
-				["count", String(perPage)],
-				["cursor", String(cursor)],
-				["data_collection_enabled", "false"],
-				["device_id", String(sess.device_id)],
-				["device_platform", "web_pc"],
-				["focus_state", "true"],
-				["from_page", "search"],
-				["history_len", String(historyLen)],
-				["is_fullscreen", "false"],
-				["is_non_personalized_search", "0"],
-				["is_page_visible", "true"],
-				["keyword", que],
-				["language", "en"],
-				["odinId", String(sess.odin_id)],
-				["offset", String(cursor)],
-				["os", "windows"],
-				["priority_region", ""],
-				["referer", ""],
-				["region", "US"],
-				["root_referer", ""],
-				["screen_height", "768"],
-				["screen_width", "1366"],
-				["tz_name", "Asia/Jakarta"],
-				["user_is_login", "false"],
-				["web_search_code", TIKTOK_WEB_SEARCH_CODE],
-				["webcast_language", "en"],
-			];
+			const params: Array<[string, string]> = [["WebIdLastTime", String(sess.deviceIdCreate)], ["aid", "1340"], ["app_language", "en"], ["app_name", "tiktok_web"], ["browser_language", "en-US"], ["browser_name", "Mozilla"], ["browser_online", "true"], ["browser_platform", "Win32"], ["browser_version", TIKTOK_WEB_UA_VERSION], ["channel", "tiktok_web"], ["cookie_enabled", "true"], ["count", String(perPage)], ["cursor", String(cursor)], ["data_collection_enabled", "false"], ["device_id", String(sess.device_id)], ["device_platform", "web_pc"], ["focus_state", "true"], ["from_page", "search"], ["history_len", String(historyLen)], ["is_fullscreen", "false"], ["is_non_personalized_search", "0"], ["is_page_visible", "true"], ["keyword", que], ...(sortType === 1 ? [["sort_type", "1"] as [string, string]] : []), ["language", "en"], ["odinId", String(sess.odin_id)], ["offset", String(cursor)], ["os", "windows"], ["priority_region", ""], ["referer", ""], ["region", "US"], ["root_referer", ""], ["screen_height", "768"], ["screen_width", "1366"], ["tz_name", "Asia/Jakarta"], ["user_is_login", "false"], ["web_search_code", TIKTOK_WEB_SEARCH_CODE], ["webcast_language", "en"]];
 			if (sess.abVersion) {
 				const at = params.findIndex(([k]) => k === "cookie_enabled");
 				params.splice(at < 0 ? params.length : at, 0, ["client_ab_versions", String(sess.abVersion)]);
@@ -6161,6 +6126,83 @@ export const TiktokSearchVideo = async function TiktokSearchVideo(que: string, l
 		);
 		return {
 			data,
+		};
+	} catch {
+		return null;
+	}
+};
+
+export const TiktokSearchLive = async function TiktokSearchLive(que: string, limit: number = 1, cursor: number = 0) {
+	if (!que) return null;
+
+	try {
+		if (!tiktokSessionKeys?.device_id) tiktokSessionKeys = await tiktokSessions();
+		const cookie = tiktokSessionKeys?.cookie || "";
+		const sp = new URLSearchParams();
+		const params: Array<[string, string]> = [
+			["aid", "1988"],
+			["app_language", "en"],
+			["app_name", "tiktok_web"],
+			["browser_language", "en-US"],
+			["browser_name", "Mozilla"],
+			["browser_platform", "Linux x86_64"],
+			["browser_version", "5.0 (X11)"],
+			["cookie_enabled", "true"],
+			["count", String(Math.min(Math.max(limit || 1, 1), 20))],
+			["device_platform", "web_pc"],
+			["focus_state", "true"],
+			["from_page", "search"],
+			["history_len", "4"],
+			["is_fullscreen", "false"],
+			["is_page_visible", "true"],
+			["keyword", que],
+			["offset", String(Math.max(0, Number(cursor) || 0))],
+			["os", "linux"],
+			["priority_region", ""],
+			["referer", ""],
+			["region", "US"],
+			["screen_height", "1080"],
+			["screen_width", "1920"],
+			["tz_name", "America/New_York"],
+			["webcast_language", "en"],
+		];
+		for (const [k, v] of params) sp.append(k, v);
+		const res = await fetch(`https://www.tiktok.com/api/search/live/full/?${sp.toString()}`, {
+			headers: {
+				...commonHeaders,
+				Accept: "application/json",
+				Origin: "https://www.tiktok.com",
+				Referer: "https://www.tiktok.com/",
+				...(cookie ? { Cookie: cookie } : {}),
+			},
+			signal: AbortSignal.timeout(15000),
+		});
+		const text = await res.text();
+		if (res.status !== 200 || !text) return { error: "Tiktok blocked this request" };
+		let payload: any = null;
+		try {
+			payload = JSON.parse(text);
+		} catch {
+			return { error: "Tiktok blocked this request" };
+		}
+		if (payload?.status_code !== 0) {
+			return { error: payload?.status_msg || "Tiktok blocked this request", status_code: payload?.status_code };
+		}
+		const rawItems = Array.isArray(payload?.data) ? payload.data : [];
+		const data = rawItems.slice(0, Math.min(Math.max(limit || 1, 1), 20)).map((item: any) => {
+			let room = null;
+			const raw = item?.live_info?.raw_data;
+			if (typeof raw === "string") {
+				try {
+					room = JSON.parse(raw);
+				} catch {}
+			}
+			return { ...item, ...(room ? { room } : {}) };
+		});
+		return {
+			data,
+			cursor: Number(payload?.cursor ?? Math.max(0, Number(cursor) || 0) + rawItems.length) || 0,
+			has_more: !!payload?.has_more,
 		};
 	} catch {
 		return null;
@@ -14849,6 +14891,7 @@ export const googleSearch = async (query: string, refresh_auth: boolean = false)
 		}
 
 		return {
+			_warning: "This endpoint will be discontinue at 31st December following new Google terms",
 			data: {
 				estimatedResultCount: response.cursor?.estimatedResultCount || "0",
 				searchResultTime: response.cursor?.searchResultTime || "0",
@@ -19233,7 +19276,18 @@ const DUCK_UA = commonHeaders["User-Agent"];
 const DUCK_ORIGIN = "https://duck.ai";
 const DUCK_FAIL = "Upstream failed, Duck.ai might block this request";
 const DUCK_RATE_LIMIT = "Duck.ai rate limit reached, try again later";
-const DUCK_STACK = "Error\n    at l (https://duck.ai/dist/duckai-dist/entry.duckai.d07c80b39c9724fc7678.js:2:2161892)";
+let DUCK_STACK = "";
+let duckStackExpire = 0;
+async function getDuckStack(): Promise<string> {
+	if (DUCK_STACK && Date.now() < duckStackExpire) return DUCK_STACK;
+	const res = await fetch("https://duck.ai/", { headers: { "User-Agent": DUCK_UA }, signal: AbortSignal.timeout(5000) });
+	const html = await res.text();
+	const m = /entry\.duckai\.([a-f0-9]+)\.js/.exec(html);
+	if (!m) throw new Error("duck.ai stack not found");
+	DUCK_STACK = `Error\n    at l (https://duck.ai/dist/duckai-dist/entry.duckai.${m[1]}.js:2:2161892)`;
+	duckStackExpire = Date.now() + 3600 * 1000;
+	return DUCK_STACK;
+}
 const DUCK_MAX_MS = 90000;
 const DUCK_IDLE_MS = 30000;
 const DUCK_COOLDOWN_MS = 60000;
@@ -19251,10 +19305,6 @@ export type DuckResult = {
 	model: string;
 	conversation: string;
 	response: string;
-	data: {
-		latencyMs: number;
-		characters: number;
-	};
 };
 
 function sleep(ms: number): Promise<void> {
@@ -19358,10 +19408,11 @@ async function duckChallenge(): Promise<string> {
 		if (!solved || !Array.isArray(solved.client_hashes)) throw new Error(DUCK_FAIL);
 
 		const hashes = solved.client_hashes.map((value: unknown) => new Bun.CryptoHasher("sha256").update(String(value), "utf8").digest("base64"));
+		const stack = await getDuckStack();
 		const payload = {
 			...solved,
 			client_hashes: hashes,
-			meta: { ...(solved.meta || {}), origin: DUCK_ORIGIN, stack: DUCK_STACK, duration: "192" },
+			meta: { ...(solved.meta || {}), origin: DUCK_ORIGIN, stack, duration: "192" },
 		};
 		return Buffer.from(JSON.stringify(payload), "utf8").toString("base64");
 	} finally {
@@ -19379,6 +19430,7 @@ async function duckRead(body: ReadableStream<Uint8Array>): Promise<string> {
 	const deadline = Date.now() + DUCK_MAX_MS;
 	let buffer = "";
 	let output = "";
+	let rawCapture = "";
 	let done = false;
 
 	try {
@@ -19387,7 +19439,9 @@ async function duckRead(body: ReadableStream<Uint8Array>): Promise<string> {
 			const chunk = await Promise.race([reader.read(), sleep(wait).then(() => null)]);
 			if (!chunk || chunk.done) break;
 
-			buffer += decoder.decode(chunk.value, { stream: true });
+			const decoded = decoder.decode(chunk.value, { stream: true });
+			buffer += decoded;
+			if (rawCapture.length < 4000) rawCapture += decoded;
 			for (;;) {
 				const newline = buffer.indexOf("\n");
 				if (newline < 0) break;
@@ -19426,6 +19480,9 @@ async function duckRead(body: ReadableStream<Uint8Array>): Promise<string> {
 		} catch {}
 	}
 
+	if (!output && rawCapture) {
+		console.error("duckChat sse empty", rawCapture.slice(0, 2000));
+	}
 	return output;
 }
 
@@ -19454,9 +19511,24 @@ async function duckOnce(model: string, prompt: string, turns: ChatTurn[]): Promi
 		console.error("duckChat chat rate limited");
 		throw new Error(DUCK_RATE_LIMIT);
 	}
+	if (res.status === 418) {
+		const detail = await res.text().catch(() => "");
+		let parsed: any = null;
+		try {
+			parsed = JSON.parse(detail);
+		} catch {}
+		const type = typeof parsed?.type === "string" ? parsed.type : "";
+		const overrideCode = typeof parsed?.overrideCode === "string" ? parsed.overrideCode : "";
+		const hasNext = !!res.headers.get("x-vqd-hash-1");
+		console.error("duckChat challenge rejected", { status: res.status, type: type || "ERR_CHALLENGE", overrideCode, hasNext });
+		duckNext = null;
+		duckCookie = "";
+		duckCookieExpire = 0;
+		throw new Error(type === "ERR_CHALLENGE" ? "ERR_CHALLENGE" : "ERR_CHALLENGE");
+	}
 	if (res.status !== 200 || !res.body) {
 		const detail = await res.text().catch(() => "");
-		console.error("duckChat request failed", res.status, detail.slice(0, 300));
+		console.error("duckChat request failed", res.status, detail.slice(0, 500));
 		throw new Error(DUCK_FAIL);
 	}
 
@@ -19465,30 +19537,34 @@ async function duckOnce(model: string, prompt: string, turns: ChatTurn[]): Promi
 
 	const response = await duckRead(res.body);
 	if (!response) {
-		console.error("duckChat empty response");
+		console.error("duckChat empty response", { hasNext: !!next });
+		duckNext = null;
+		duckCookie = "";
+		duckCookieExpire = 0;
 		throw new Error(DUCK_FAIL);
 	}
 	return response;
 }
 
 async function duckWithRetry(model: string, prompt: string, turns: ChatTurn[]): Promise<string> {
+	const backoff = [2000, 4000, 6000];
 	let last: unknown;
-	for (let attempt = 0; attempt < 3; attempt++) {
+	for (let attempt = 0; attempt < 4; attempt++) {
 		try {
 			return await duckEnqueue(() => duckOnce(model, prompt, turns));
 		} catch (error) {
 			last = error;
 			const message = error instanceof Error ? error.message : DUCK_FAIL;
 			if (message === DUCK_RATE_LIMIT || (message.startsWith("ERR_") && message !== "ERR_CHALLENGE")) throw error;
-			if (attempt < 2) await sleep(500 * (attempt + 1));
+			if (attempt < backoff.length) await sleep(backoff[attempt]);
 		}
 	}
-	throw last instanceof Error ? last : new Error(DUCK_FAIL);
+	const message = last instanceof Error ? last.message : DUCK_FAIL;
+	throw new Error(message === "ERR_CHALLENGE" ? "Duck.ai challenge could not be solved" : message);
 }
 
 export async function duckChat(model: string, prompt: string, conversationId: string, turns: ChatTurn[]): Promise<DuckResult | { error: string }> {
 	const { CHAT_WARNING, saveChatConversation } = await import("./cfPlayground.js");
-	const started = Date.now();
 	if (Date.now() < duckCooldownUntil) return { error: DUCK_RATE_LIMIT };
 
 	try {
@@ -19502,10 +19578,6 @@ export async function duckChat(model: string, prompt: string, conversationId: st
 			model,
 			conversation: conversationId,
 			response,
-			data: {
-				latencyMs: Date.now() - started,
-				characters: response.length,
-			},
 		};
 	} catch (error) {
 		return { error: error instanceof Error ? error.message : DUCK_FAIL };
@@ -19707,8 +19779,6 @@ const collectSubredditNames = (document: any): Map<string, string> => {
 };
 
 export const redditAsk = async (prompt: string): Promise<any> => {
-	const started = Date.now();
-
 	try {
 		let session = await refreshRedditSession();
 		let refreshed = false;
@@ -19796,8 +19866,6 @@ export const redditAsk = async (prompt: string): Promise<any> => {
 				isFallback: false,
 				response,
 				data: {
-					latencyMs: Date.now() - started,
-					characters: response.length,
 					followUps,
 					posts,
 					comments,

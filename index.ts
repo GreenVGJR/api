@@ -12,15 +12,30 @@ if (firstBoot) {
 
 const bootAt = Date.now();
 const appPromise = import("./app.js");
-const warmupPromise = firstBoot ? Promise.allSettled([import("./functions/request.js").then(({ warmPoToken }) => warmPoToken()).catch(() => {}), (process.env.DISCORD_TOKENS || "").trim() ? import("./functions/musicPlayer.js").then(({ autoInit }) => autoInit()).catch(() => {}) : Promise.resolve(), import("./functions/browserRequest.js").then(({ warmBrowser }) => warmBrowser()).catch(() => {}), import("./functions/googleTrust.js").then(({ warmGoogleTrust }) => warmGoogleTrust()).catch(() => {}), import("./functions/request.js").then(({ warmBingCookies }) => warmBingCookies()).catch(() => {})]) : Promise.resolve();
+const routesPromise = appPromise.then(async (mod: any) => {
+	if (firstBoot) await mod.warmRoutes();
+	return mod.default;
+});
 
-appPromise.then(() => console.log(`✅ App ready in ${Date.now() - bootAt}ms`)).catch((e) => console.error("❌ App failed to load:", e));
-if (firstBoot) warmupPromise.then(() => console.log(`✅ Warmup complete in ${Date.now() - bootAt}ms`));
+const warmupSteps: Array<[string, () => Promise<unknown>]> = [
+	["PoToken", () => import("./functions/request.js").then(({ warmPoToken }) => warmPoToken())],
+	["Browser", () => import("./functions/browserRequest.js").then(({ warmBrowser }) => warmBrowser())],
+	["GoogleTrust", () => import("./functions/googleTrust.js").then(({ warmGoogleTrust }) => warmGoogleTrust())],
+	["Bing cookies", () => import("./functions/request.js").then(({ warmBingCookies }) => warmBingCookies())],
+];
+if ((process.env.DISCORD_TOKENS || "").trim()) {
+	warmupSteps.splice(1, 0, ["Music client", () => import("./functions/musicPlayer.js").then(({ autoInit }) => autoInit())]);
+}
+
+const warmupPromise = firstBoot ? routesPromise.then(() => Promise.allSettled(warmupSteps.map(([label, step]) => step().catch((e) => console.error(`🔥 ${label} warmup failed:`, e))))) : Promise.resolve();
+
+routesPromise.then(() => console.log(`✅ App ready in ${Date.now() - bootAt}ms`)).catch((e) => console.error("❌ App failed to load:", e));
+if (firstBoot) warmupPromise.then(() => console.log("✅ Warmup complete"));
 
 if (firstBoot) {
 	console.log(`\n🚀 Bun Server is running!`);
 	console.log(`🏠 Local:    http://localhost:${port}/playground`);
-	console.log(`App is loading, please wait...`);
+	console.log("App is loading, please wait...");
 	g.__vgjr_refresh_count = 0;
 } else {
 	console.log("🔄 Routes hot-reloaded!");
@@ -32,7 +47,7 @@ export default {
 	idleTimeout: 255,
 	async fetch(req: Request) {
 		try {
-			const { default: app } = await appPromise;
+			const app = await routesPromise;
 			return app.fetch(req);
 		} catch (e) {
 			console.error("App not ready:", e);

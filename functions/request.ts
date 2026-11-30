@@ -19881,3 +19881,125 @@ export const redditAsk = async (prompt: string): Promise<any> => {
 		return { error: error instanceof Error ? error.message : "Reddit answers failed" };
 	}
 };
+
+export type WebLookupResult = {
+	responseId: string;
+	url: string;
+	title: string;
+	description: string;
+	source: string;
+	language: { code: string; name: string };
+	favicon: string;
+};
+
+const GOOGLE_SEARCH = "https://www.google.com/search";
+
+function webLookupExtractPmcObject(html: string): Record<string, unknown> | null {
+	const pmc = html.indexOf("google.pmc=");
+	if (pmc === -1) return null;
+	const startMarker = html.indexOf("var m=", pmc);
+	if (startMarker === -1) return null;
+	const start = html.indexOf("{", startMarker);
+	if (start === -1) return null;
+
+	let depth = 0;
+	let inString = false;
+	let escaped = false;
+	for (let i = start; i < html.length; i++) {
+		const ch = html[i];
+		if (inString) {
+			if (escaped) escaped = false;
+			else if (ch === "\\") escaped = true;
+			else if (ch === '"') inString = false;
+			continue;
+		}
+		if (ch === '"') inString = true;
+		else if (ch === "{") depth++;
+		else if (ch === "}") {
+			depth--;
+			if (depth === 0) {
+				try {
+					return JSON.parse(html.slice(start, i + 1)) as Record<string, unknown>;
+				} catch {
+					return null;
+				}
+			}
+		}
+	}
+	return null;
+}
+
+function webLookupVarint(value: number): number[] {
+	const bytes: number[] = [];
+	let n = value;
+	while (n > 127) {
+		bytes.push((n & 127) | 128);
+		n >>>= 7;
+	}
+	bytes.push(n);
+	return bytes;
+}
+
+// Google's searchviewer svid is a deterministic protobuf built from the canonical URL.
+function webLookupResponseId(url: string): string {
+	const name = "atritem-" + url;
+	const nameBytes = Buffer.from(name, "utf8");
+	const urlBytes = Buffer.from(url, "utf8");
+	const inner = Buffer.from([0x12, ...webLookupVarint(nameBytes.length), ...nameBytes, 0x22, ...webLookupVarint(urlBytes.length), ...urlBytes]);
+	return Buffer.from([0x08, 0x10, 0x12, ...webLookupVarint(inner.length), ...inner, 0x18, 0x2f]).toString("base64url");
+}
+
+function webLookupParse(html: string, target: string, sourceUrl: string): WebLookupResult | null {
+	const pmc = webLookupExtractPmcObject(html);
+	if (!pmc) return null;
+
+	let record: any = null;
+	for (const [key, value] of Object.entries(pmc)) {
+		if (!/1$/.test(key) || !Array.isArray(value) || !Array.isArray(value[2])) continue;
+		const info = value[2];
+		if (typeof info[0] !== "string") continue;
+		if (info[0] === target) {
+			record = info;
+			break;
+		}
+		if (!record) record = info;
+	}
+	if (!record) return null;
+
+	const url = typeof record[0] === "string" ? record[0] : target;
+	const title = typeof record[1] === "string" ? record[1] : "";
+	const description = typeof record[2] === "string" ? record[2] : "";
+	const source = typeof record[9] === "string" ? record[9] : "";
+	const favicon = "https://encrypted-tbn1.gstatic.com/faviconV2?url=" + encodeURIComponent(url) + "&client=ABOUT_THIS_RESULT&size=32&type=FAVICON&fallback_opts=TYPE,SIZE,URL";
+
+	return {
+		responseId: webLookupResponseId(sourceUrl),
+		url,
+		title,
+		description,
+		source,
+		language: {
+			code: typeof record[4] === "string" ? record[4] : "",
+			name: typeof record[5] === "string" ? record[5] : "",
+		},
+		favicon,
+	};
+}
+
+export async function webLookup(raw: string): Promise<WebLookupResult | { error: string }> {
+	const target = raw;
+	try {
+		const response = await fetch(GOOGLE_SEARCH + "?q=About+" + encodeURIComponent(target) + "&tbm=ilp&hl=en", {
+			headers: {
+				...commonHeaders,
+				Accept: "text/html",
+			},
+		});
+		if (!response.ok) return { error: "Google returned " + response.status };
+
+		const html = await response.text();
+		return webLookupParse(html, target, raw.trim()) || { error: "No information found" };
+	} catch (error) {
+		return { error: error instanceof Error ? error.message : "Web lookup failed" };
+	}
+}

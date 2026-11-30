@@ -118,6 +118,15 @@ export function generateChallenge(ip: string | number): {
 	};
 }
 
+// Generic AES-256-GCM helpers using the same key as the music challenge.
+export function zzqfSeal(data: object): string {
+	return encryptPayload(data, getMdKey());
+}
+
+export function zzqfUnseal(payload: string): object | null {
+	return decryptPayload(payload, getMdKey());
+}
+
 export function verifyChallenge(solution: string | undefined | null, ip: string | number): boolean {
 	if (!solution) return false;
 

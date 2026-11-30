@@ -1305,14 +1305,6 @@ async function performRequest(targetUrl, retryCount = 0, vsPopupRetried = false)
       fetchUrl = await j9ls(targetUrl, headers);
     } catch {}
     response = await fetch(fetchUrl, fetchOptions);
-    if (response.status === 403 && response.headers.get("x-music-vs") === "true") {
-      await response.body?.cancel?.();
-      if (vsPopupRetried) throw new Error("Browser verification failed");
-      const vsPath = response.headers.get("x-vs-path");
-      if (!vsPath) throw new Error("Verification path missing");
-      eagleToken = await openMusicVerification(vsPath);
-      return await performRequest(targetUrl, Math.max(retryCount, 1), true);
-    }
     if (response.status === 412 && retryCount < 2) {
       const vsToken = (response.headers.get("link") || "").match(/<\/?\?vs=([^>]+)>/)?.[1] ?? "";
       setStatus("yellow-400", "Verifying", "text-yellow-400");
@@ -1491,12 +1483,19 @@ async function performRequest(targetUrl, retryCount = 0, vsPopupRetried = false)
       if (response.status === 302 && isLavalink && retryCount < 4) {
         try {
           const data = JSON.parse(decryptedText);
-          if (data && data.c && data._challenge && typeof f3wn === "function") {
+          if (data && data.c && Array.isArray(data.c) && data._challenge && typeof f3wn === "function") {
             responseArea.innerHTML = "";
             await new Promise((resolve) =>
               requestAnimationFrame(() => requestAnimationFrame(resolve)),
             );
+            const zvPrism = data?.vs?.v;
+            const zvLatch = !eagleToken && typeof zvPrism === "string"
+              ? openMusicVerification("/music/verify?v=" + encodeURIComponent(zvPrism))
+              : null;
             const solved = await h6tq(data.c, data.d || 10);
+            if (zvLatch) {
+              eagleToken = await zvLatch;
+            }
             if (solved) {
               return await performRequest(targetUrl, retryCount + 1);
             }

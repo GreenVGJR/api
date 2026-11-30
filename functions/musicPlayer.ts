@@ -4,11 +4,12 @@ import { stream } from "hono/streaming";
 import zlib from "zlib";
 
 import config from "../config.json" with { type: "json" };
-import { generateChallenge, verifyChallenge, verifyChallengeHash, verifyMcToken, ipToNumber } from "./musicChallenges.ts";
+import { zzqfSeal, generateChallenge, verifyChallenge, verifyChallengeHash, verifyMcToken, ipToNumber } from "./musicChallenges.ts";
+import { createMusicVsSession, verifyMusicVsToken } from "./musicVsChallenge.ts";
 import { recordRequestLog } from "./telemetry.js";
 import { radioStreamUrls } from "./radioProxy.js";
 import { discordFetch } from "./request.js";
-import { applyMusicVsChallenge, rateLimit } from "./httpRequest.js";
+import { rateLimit } from "./httpRequest.js";
 
 /** Disable TLS verification only for a node's WebSocket handshake (avoids setting NODE_TLS_REJECT_UNAUTHORIZED globally). */
 function patchNodeTls(node: any) {
@@ -152,50 +153,48 @@ export async function createMusicStream(c: any, callback: (log: (msg: string) =>
 	const lookExistChallengeC = /^BDFD-[^-]+-[^-]+-[^-]+-([^-]+)?$/;
 	if (!lookExistChallengeC.test(c.req.header("user-agent") || "")) {
 		const checkAccept = c.req.header("accept") === "application/json";
-		let checkBrowserMode = c.req.header("sec-fetch-mode") === "same-origin";
+		const checkBrowserMode = c.req.header("sec-fetch-mode") === "same-origin";
 		const ipLL = ipToNumber(c.req.header("cf-connecting-ip") || c.req.header("x-real-ip") || "127.0.0.1");
 		const rrmc = c.req.header("x-challenge-codes") || "";
 		const challengeHash = c.req.header("x-challenge") || "";
 		const mcToken = c.req.header("x-mc-token") || "";
 		const checkValidChallenges = !verifyChallengeHash(rrmc, challengeHash) || !(await verifyChallenge(rrmc, ipLL)) || !verifyMcToken(rrmc, mcToken);
-		if (checkValidChallenges) {
+		if (!checkAccept || !checkBrowserMode) {
+			c.header("X-Player", "lavalink");
+			c.header("X-Warning", "This music endpoint only for BDFD users. Beside that, you need to solve this challenge");
+			c.header("Content-Type", "application/json");
+			c.header("Content-Encoding", "n");
+			return c.body(null, 520);
+		}
+		if (checkValidChallenges || !(await verifyMusicVsToken(c))) {
 			c.header("X-Player", "lavalink");
 			c.header("X-Warning", "This music endpoint only for BDFD users. Beside that, you need to solve this challenge");
 			c.header("Content-Type", "text/event-stream");
 			c.header("Cache-Control", "public, no-cache, no-store, no-transform");
-			if (!(checkAccept && checkBrowserMode)) {
-				c.header("Content-Type", "application/json");
-				c.header("Content-Encoding", "n");
-				return c.body("[{{,");
-			}
-			const challengeData = generateChallenge(ipLL);
 			c.status(302);
-			if (checkAccept && checkBrowserMode) {
-				const ch = challengeData.challenge;
-				const parts: string[] = [];
-				let i = 0;
-				while (i < ch.length) {
-					const len = 1 + Math.floor(Math.random() * 8);
-					parts.push(ch.slice(i, i + len));
-					i += len;
-				}
-				const payload = JSON.stringify({
-					_challenge: true,
-					c: parts,
-					d: challengeData.difficulty,
-				});
-				const gzipData = zlib.deflateSync(Buffer.from(payload));
-				return stream(c, async (s: any) => {
-					await s.write(gzipData);
-				});
-			} else {
-				return c.body(null);
+			const challengeData = generateChallenge(ipLL);
+			const ch = challengeData.challenge;
+			const parts: string[] = [];
+			let i = 0;
+			while (i < ch.length) {
+				const len = 1 + Math.floor(Math.random() * 8);
+				parts.push(ch.slice(i, i + len));
+				i += len;
 			}
+			const session = createMusicVsSession(String(ipLL), c.req.header("user-agent") || "");
+			const zvPrism = zzqfSeal({ p: "/music/verify", id: session.id, sid: session.sid });
+			const payload = JSON.stringify({
+				_challenge: true,
+				c: parts,
+				d: challengeData.difficulty,
+				vs: { v: zvPrism },
+			});
+			const gzipData = zlib.deflateSync(Buffer.from(payload));
+			return stream(c, async (s: any) => {
+				await s.write(gzipData);
+			});
 		}
 	}
-
-	const vsRes = await applyMusicVsChallenge(c);
-	if (vsRes) return vsRes;
 
 	c.header("X-Player", "lavalink");
 	c.header("X-Enc-Route", "v4");

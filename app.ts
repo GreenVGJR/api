@@ -716,10 +716,21 @@ app.get("/altcha/challenge", altchaChallengeHandler);
 let _altchaWidget: string | null = null;
 app.get("/altcha.js", (c: Context) => {
 	try {
-		_altchaWidget ??= readText("node_modules/altcha/dist/main/altcha.min.js");
+		_altchaWidget ??= readText("node_modules/altcha/dist/main/altcha.min.js") + ';globalThis.$altcha?.algorithms?.set("SCRYPT",()=>new Worker("/altcha/scrypt.js"));';
 		c.header("Content-Type", "text/javascript; charset=utf-8");
 		c.header("Cache-Control", "public, max-age=86400, stale-while-revalidate=86400");
 		return c.body(_altchaWidget);
+	} catch {
+		return c.body(null, 404);
+	}
+});
+
+app.get("/altcha/scrypt.js", (c: Context) => {
+	try {
+		const worker = readText("node_modules/altcha/dist/workers/scrypt.js");
+		c.header("Content-Type", "text/javascript; charset=utf-8");
+		c.header("Cache-Control", "public, max-age=86400, stale-while-revalidate=86400");
+		return c.body(worker);
 	} catch {
 		return c.body(null, 404);
 	}

@@ -11,8 +11,11 @@
 		"restrictLocal": false
 	},
 	"altcha": {
-		"algorithm": "PBKDF2/SHA-256",
-		"cost": 10,
+		"algorithm": "SCRYPT",
+		"cost": 4,
+		"memoryCost": 4,
+		"parallelism": 1,
+		"keyLength": 32,
 		"counterMin": 300,
 		"counterMax": 800,
 		"expiresMs": 600000,

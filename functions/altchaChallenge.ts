@@ -1,13 +1,16 @@
 import type { Context } from "hono";
 import { deleteCookie, getCookie } from "hono/cookie";
 import { create, CappedMap, deriveHmacKeySecret, randomInt } from "altcha-lib/frameworks/hono";
-import { deriveKey } from "altcha-lib/algorithms/pbkdf2";
+import { deriveKey } from "altcha-lib/algorithms/scrypt";
 import config from "../config.json" with { type: "json" };
 
 const cfg: any = (config as any).altcha ?? {};
 const ALTCHA_COOKIE: string = cfg.cookie ?? "altcha";
 const ALGORITHM: string = cfg.algorithm ?? "PBKDF2/SHA-256";
-const COST: number = cfg.cost ?? 500;
+const COST: number = cfg.cost ?? 2;
+const MEMORY_COST: number = cfg.memoryCost ?? 65536;
+const PARALLELISM: number = cfg.parallelism ?? 1;
+const KEY_LENGTH: number = cfg.keyLength ?? 32;
 const COUNTER_MIN: number = cfg.counterMin ?? 300;
 const COUNTER_MAX: number = cfg.counterMax ?? 800;
 const EXPIRES_MS: number = cfg.expiresMs ?? 600_000;
@@ -36,6 +39,9 @@ const getState = (): Promise<AltchaState> => {
 				createChallengeParameters: () => ({
 					algorithm: ALGORITHM,
 					cost: COST,
+					memoryCost: MEMORY_COST,
+					parallelism: PARALLELISM,
+					keyLength: KEY_LENGTH,
 					counter: randomInt(COUNTER_MIN, COUNTER_MAX),
 					expiresAt: new Date(Date.now() + EXPIRES_MS),
 				}),

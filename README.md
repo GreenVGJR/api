@@ -1,5 +1,66 @@
 > [!NOTE]
-> Most of codes are vibecoded
+> Most of codes are helped with AI
+
+<details close>
+
+<summary>
+
+### List Models Contribute
+
+</summary>
+
+### Front-End
+- Muse Spark 1.2 Contributor
+- Muse Spark 1.3 Contributor
+- Deepseek V4 Flash
+- Deepseek V4.1 Flash
+- GPT-5.6 Luna
+- GPT-6 Luna
+- Claude Haiku 4.5
+- Claude Sonnet 4.5
+- Claude Sonnet 5
+- GPT-5
+- GPT-5.3
+- GPT-5.4
+
+### Back-End & Reverse Enginnering
+- Hy3 Flash
+- Hy3
+- Hy4 Preview
+- Hy4
+- Hy4 Flash
+- MiMo-V2.6 Flash
+- Muse Spark 1.2 Contributor
+- Muse Spark 1.3 Contributor
+- Iceman Contributor
+- Beam
+- Big Pickle
+- Flint 40B
+- GLM-5.2
+- GLM-5.3 Flash
+- GLM-5.3
+- GPT-OSS 120B
+- GPT-4o Mini
+- GPT-5.5
+- GPT-5.5 Pro
+- Llama 3.1 70B Instruct
+- Llama 4 Scout
+- Deepseek V4 Flash
+- Deepseek V4.1 Flash
+- DeepSeek V4 Pro
+- Gemini 4 Hydrogen
+- Gemma 4 31B
+- Gemini 3 Flash
+- Gemini 3.1 Pro
+- Gemini 3.1 Flash Lite
+- Gemini 3.5 Flash Lite
+- Gemini 3.6 Flash
+- Gemini 3.7 Flash
+- Gemini 3.8 Flash
+- Step 5 Preview
+
+</details>
+
 
 ---
 

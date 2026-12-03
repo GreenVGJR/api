@@ -725,6 +725,17 @@ app.get("/altcha.js", (c: Context) => {
 	}
 });
 
+app.get("/altcha/obfuscation.js", (c: Context) => {
+	try {
+		const plugin = readText("node_modules/altcha/dist/plugins/obfuscation.plugin.min.js");
+		c.header("Content-Type", "text/javascript; charset=utf-8");
+		c.header("Cache-Control", "public, max-age=86400, stale-while-revalidate=86400");
+		return c.body(plugin);
+	} catch {
+		return c.body(null, 404);
+	}
+});
+
 app.get("/altcha/scrypt.js", (c: Context) => {
 	try {
 		const worker = readText("node_modules/altcha/dist/workers/scrypt.js");

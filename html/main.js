@@ -1489,7 +1489,8 @@ async function performRequest(targetUrl, retryCount = 0, vsPopupRetried = false)
               requestAnimationFrame(() => requestAnimationFrame(resolve)),
             );
             const zvPrism = data?.vs?.v;
-            const zvLatch = !eagleToken && typeof zvPrism === "string"
+            if (typeof zvPrism === "string") eagleToken = null;
+            const zvLatch = typeof zvPrism === "string"
               ? openMusicVerification("/music/verify?v=" + encodeURIComponent(zvPrism))
               : null;
             const solved = await h6tq(data.c, data.d || 10);

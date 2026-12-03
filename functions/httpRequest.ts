@@ -37,11 +37,11 @@ export const verifySfL = async (c: Context): Promise<boolean | null> => {
 		if (!Number.isFinite(t)) return false;
 		if (Math.abs(Date.now() - t) > 5 * 60 * 1000) return false;
 		const url = new URL(c.req.url);
-		const hmac = (msg: string) => new Bun.CryptoHasher("sha256", String(autoGenBuild)).update(msg, "utf8").digest("hex");
+		const sigBytes = Buffer.from(sig, "hex");
+		if (sigBytes.length !== 32) return false;
 		const matches = (msg: string) => {
-			const a = Buffer.from(hmac(msg), "utf8");
-			const b = Buffer.from(sig.toLowerCase(), "utf8");
-			return a.length === b.length && crypto.timingSafeEqual(a, b);
+			const a = new Bun.CryptoHasher("sha256", String(autoGenBuild)).update(msg, "utf8").digest();
+			return a.length === sigBytes.length && crypto.timingSafeEqual(a, sigBytes);
 		};
 		if (matches(`GET\n${url.pathname}${url.search}\n${tStr}.${n}`)) return true;
 		const stripped = new URL(c.req.url);

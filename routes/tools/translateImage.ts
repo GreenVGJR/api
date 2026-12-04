@@ -3,7 +3,7 @@ const app = new Hono();
 
 import { translateImage } from "../../functions/translateImage.js";
 import { getIpHash, getProxyImage, getQueryImageId, mimeExtension, queryKey, setQueryImage, storeProxyImage } from "../../functions/imageProxy.js";
-import { applyVsChallenge } from "../../functions/httpRequest.js";
+import { applyVsChallenge, dispatch, rateLimit } from "../../functions/httpRequest.js";
 import { commonHeaders } from "../../functions/types/headers.js";
 
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
@@ -55,18 +55,25 @@ async function generateOverlay(url: string, from: string, to: string, sourcePath
 		return { ok: false, error: "Image too large (max 10MB)" };
 	}
 
-	const mime = res.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() || "image/jpeg";
+	const mime = res.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() || "";
+	if (!mime.startsWith("image/")) {
+		return { ok: false, error: "URL is not an image" };
+	}
 	const b64 = Buffer.from(bytes).toString("base64");
 
 	let result;
 	try {
 		result = await translateImage(b64, mime, from, to);
 	} catch (e) {
-		return { ok: false, error: `Translation bridge failed: ${(e as any)?.message || String(e)}` };
+		let msg = (e as any)?.message || String(e);
+		if (/cannot identify image file|BytesIO/i.test(msg)) msg = "Invalid image data";
+		return { ok: false, error: `Translation bridge failed: ${msg}` };
 	}
 
 	if (!result?.ok) {
-		return { ok: false, error: result?.error || "Translation failed" };
+		let msg = result?.error || "Translation failed";
+		if (/cannot identify image file|BytesIO/i.test(msg)) msg = "Invalid image data";
+		return { ok: false, error: msg };
 	}
 
 	const { request_id: _requestId, ok: _ok, ...raw } = result;
@@ -108,18 +115,17 @@ app.get("/translateImage", async (c) => {
 	const from = (c.req.query("from") || "auto").toLowerCase();
 	const to = (c.req.query("to") || "en").toLowerCase();
 
-	const vsRes = await applyVsChallenge(c);
-	if (vsRes) return vsRes;
+	return dispatch(c, async () => {
+		const result = await generateOverlay(url, from, to, c.req.path);
+		if (!result.ok) {
+			return { error: result.error };
+		}
 
-	const result = await generateOverlay(url, from, to, c.req.path);
-	if (!result.ok) {
-		return c.json({ error: result.error }, 202);
-	}
+		const origin = requestOrigin(c);
+		const overlayUrl = `${origin}/tools/translateImage/img?url=${encodeURIComponent(url)}&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
 
-	const origin = requestOrigin(c);
-	const overlayUrl = `${origin}/tools/translateImage/img?url=${encodeURIComponent(url)}&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
-
-	return c.json({ data: { ...result.raw, overlay_image: overlayUrl } });
+		return { data: { ...result.raw, overlay_image: overlayUrl } };
+	});
 });
 
 app.get("/translateImage/img", async (c) => {
@@ -135,18 +141,24 @@ app.get("/translateImage/img", async (c) => {
 	const to = (c.req.query("to") || "en").toLowerCase();
 	const key = queryKey(url, from, to);
 
+	await rateLimit();
+
 	const vsRes = await applyVsChallenge(c);
 	if (vsRes) return vsRes;
 
 	let id = getQueryImageId(key);
 	if (!id) {
 		const result = await generateOverlay(url, from, to, c.req.path);
-		if (!result.ok) return c.body(null, 404);
+		if (!result.ok) {
+			return c.body(null, 404);
+		}
 		id = result.id;
 	}
 
 	const entry = getProxyImage(id);
-	if (!entry) return c.body(null, 404);
+	if (!entry) {
+		return c.body(null, 404);
+	}
 
 	const location = `${requestOrigin(c)}/a/g/${clientIpHash(c)}/img/${id}.${mimeExtension(entry.mime)}`;
 	return c.redirect(location, 302);

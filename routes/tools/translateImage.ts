@@ -2,6 +2,7 @@ import { Hono } from "hono";
 const app = new Hono();
 
 import { translateImage } from "../../functions/translateImage.js";
+import { findLangCode } from "../../functions/request.js";
 import { getIpHash, getProxyImage, getQueryImageId, mimeExtension, queryKey, setQueryImage, storeProxyImage } from "../../functions/imageProxy.js";
 import { applyVsChallenge, dispatch, rateLimit } from "../../functions/httpRequest.js";
 import { commonHeaders } from "../../functions/types/headers.js";
@@ -112,8 +113,8 @@ app.get("/translateImage", async (c) => {
 
 	if (!parseImageUrl(url)) return c.json({ error: "Invalid image URL" }, 202);
 
-	const from = (c.req.query("from") || "auto").toLowerCase();
-	const to = (c.req.query("to") || "en").toLowerCase();
+	const from = findLangCode(c.req.query("from")) || "auto";
+	const to = findLangCode(c.req.query("to")) || "en";
 
 	return dispatch(c, async () => {
 		const result = await generateOverlay(url, from, to, c.req.path);
@@ -137,8 +138,8 @@ app.get("/translateImage/img", async (c) => {
 	}
 	if (!parseImageUrl(url)) return c.json({ error: "Invalid image URL" }, 202);
 
-	const from = (c.req.query("from") || "auto").toLowerCase();
-	const to = (c.req.query("to") || "en").toLowerCase();
+	const from = findLangCode(c.req.query("from")) || "auto";
+	const to = findLangCode(c.req.query("to")) || "en";
 	const key = queryKey(url, from, to);
 
 	await rateLimit();

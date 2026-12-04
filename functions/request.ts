@@ -3395,11 +3395,72 @@ function getGeminiError(code: number | null) {
 	}
 }
 
-const findLangCode = (input?: string): string | null => {
+// Non-English (primarily Indonesian) language-name aliases -> code.
+const langNameAliases: Record<string, string> = {
+	inggris: "en",
+	spanyol: "es",
+	prancis: "fr",
+	jerman: "de",
+	italia: "it",
+	portugis: "pt-BR",
+	belanda: "nl",
+	rusia: "ru",
+	jepang: "ja",
+	korea: "ko",
+	cina: "zh-CN",
+	tionghoa: "zh-CN",
+	mandarin: "zh-CN",
+	arab: "ar",
+	turki: "tr",
+	hindi: "hi",
+	indonesia: "id",
+	melayu: "ms",
+	thailand: "th",
+	vietnam: "vi",
+	polandia: "pl",
+	ukraina: "uk",
+	yunani: "el",
+	ibrani: "he",
+	filipina: "fil",
+	swedia: "sv",
+	norwegia: "no",
+	denmark: "da",
+	finlandia: "fi",
+};
+
+let idLangNameCache: Map<string, string> | null = null;
+const indonesianLangCode = (lower: string): string | null => {
+	const direct = langNameAliases[lower];
+	if (direct) return direct;
+	try {
+		if (!idLangNameCache) {
+			idLangNameCache = new Map();
+			const display = new Intl.DisplayNames(["id"], { type: "language" });
+			for (const l of listcodes) {
+				try {
+					const name = display.of(l.code);
+					if (typeof name === "string") {
+						const key = name.toLowerCase();
+						if (!idLangNameCache.has(key)) idLangNameCache.set(key, l.code);
+					}
+				} catch {
+					// code not supported by DisplayNames, skip
+				}
+			}
+		}
+		return idLangNameCache.get(lower) || null;
+	} catch {
+		return null;
+	}
+};
+
+export const findLangCode = (input?: string): string | null => {
 	if (!input) return null;
 	const lower = input.toLowerCase();
 	const byCode = listcodes.find((l) => l.code.toLowerCase() === lower);
 	if (byCode) return byCode.code;
+	const byAlias = indonesianLangCode(lower);
+	if (byAlias) return byAlias;
 	const byName = listcodes.find((l) => l.name.toLowerCase() === lower);
 	if (byName) return byName.code;
 	const byPartial = listcodes.find((l) => l.name.toLowerCase().includes(lower));

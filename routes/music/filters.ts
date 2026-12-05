@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 const app = new Hono();
 
-import { getOrCreatePlayer, getQueue, hasActivePlayer, createMusicStream, isRadioActive } from "../../functions/musicPlayer.js";
+import { getOrCreatePlayer, getQueue, hasActivePlayer, createMusicStream, isRadioActive, withPlayerNodeRetry } from "../../functions/musicPlayer.js";
 
 type FilterPreset = {
 	description: string;
@@ -604,9 +604,10 @@ app.get("/filter", async (c) => {
 
 			await log("Resetting all filters...");
 			try {
-				await preset.apply(queue);
+				await withPlayerNodeRetry(manager, queue, log, "filter", () => preset.apply(queue));
 				if (queue.position) {
-					await queue.seek(queue.position);
+					const pos = queue.position;
+					await withPlayerNodeRetry(manager, queue, log, "filter", () => queue.seek(pos));
 				}
 				await log("All filters reset successfully");
 			} catch (err: any) {
@@ -635,9 +636,9 @@ app.get("/filter", async (c) => {
 		await log(currentlyActive ? `Disabling filter: ${filter}...` : `Applying filter: ${filter}...`);
 		try {
 			if (currentlyActive) {
-				await preset.disable(queue);
+				await withPlayerNodeRetry(manager, queue, log, "filter", () => preset.disable(queue));
 			} else {
-				await preset.apply(queue);
+				await withPlayerNodeRetry(manager, queue, log, "filter", () => preset.apply(queue));
 			}
 
 			if (queue.position) {

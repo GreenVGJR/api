@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 const app = new Hono();
 
-import { getOrCreatePlayer, destroyPlayer, hasActivePlayer, createMusicStream, clear247, setVoiceStatus, voiceStatusStore } from "../../functions/musicPlayer.js";
+import { getOrCreatePlayer, destroyPlayer, hasActivePlayer, createMusicStream, clear247, setVoiceStatus, voiceStatusStore, withPlayerNodeRetry } from "../../functions/musicPlayer.js";
 
 app.get("/disconnect", async (c) => {
 	const token = c.req.query("token");
@@ -49,7 +49,7 @@ app.get("/disconnect", async (c) => {
 			}
 			voiceStatusStore.delete(`${token}:${guildId}`);
 
-			await guildPlayer.destroy();
+			await withPlayerNodeRetry(manager, guildPlayer, log, "disconnect", () => guildPlayer.destroy());
 			await log("Lavalink player destroyed");
 
 			// Destroy the discord.js client only if no other guilds are active

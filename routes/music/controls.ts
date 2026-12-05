@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 const app = new Hono();
 
-import { getOrCreatePlayer, getQueue, destroyPlayer, hasActivePlayer, get247, set247, createMusicStream, formatDuration, formatTrack, fillAutoplay, isRadioActive } from "../../functions/musicPlayer.js";
+import { getOrCreatePlayer, getQueue, destroyPlayer, hasActivePlayer, get247, set247, createMusicStream, formatDuration, formatTrack, fillAutoplay, isRadioActive, withPlayerNodeRetry } from "../../functions/musicPlayer.js";
 
 type RMValue = "off" | "track" | "queue";
 const RM = {
@@ -54,10 +54,8 @@ function parseTimeMS(timeStr: string): number | null {
 			if (unit === "h") {
 				hours = value;
 			} else if (unit === "m") {
-				if (value > 59) return null;
 				minutes = value;
 			} else {
-				if (value > 59) return null;
 				seconds = value;
 			}
 		}
@@ -119,7 +117,7 @@ app.get("/pause", async (c) => {
 			return;
 		}
 
-		await queue.pause();
+		await withPlayerNodeRetry(player, queue, log, "pause", () => queue.pause());
 
 		await s.write(
 			`],"data":${JSON.stringify({
@@ -176,7 +174,7 @@ app.get("/resume", async (c) => {
 			return;
 		}
 
-		await queue.resume();
+		await withPlayerNodeRetry(player, queue, log, "resume", () => queue.resume());
 
 		await s.write(
 			`],"data":${JSON.stringify({
@@ -252,9 +250,9 @@ app.get("/skip", async (c) => {
 
 		// Live tracks need stopPlaying(false) to stop correctly; others use skip(0, false).
 		if (skippedTrack?.info.isStream) {
-			await (queue as any).stopPlaying(false);
+			await withPlayerNodeRetry(player, queue, log, "skip", () => (queue as any).stopPlaying(false));
 		} else {
-			await queue.skip(0, false);
+			await withPlayerNodeRetry(player, queue, log, "skip", () => queue.skip(0, false));
 		}
 		await log(nextTrack ? `Now playing: "${nextTrack.info.title}"` : "Queue ended");
 
@@ -328,7 +326,7 @@ app.get("/stop", async (c) => {
 			queue.queue.previous.splice(0, queue.queue.previous.length);
 		}
 		await log("Destroying Lavalink player...");
-		await queue.destroy();
+		await withPlayerNodeRetry(manager, queue, log, "stop", () => queue.destroy());
 		await log("Player destroyed");
 
 		let hasActiveNodes = false;
@@ -422,7 +420,7 @@ app.get("/seek", async (c) => {
 		await log(`Seeking to ${seekTarget}ms (input: "${time}")...`);
 
 		try {
-			await queue.seek(seekTarget);
+			await withPlayerNodeRetry(player, queue, log, "seek", () => queue.seek(seekTarget));
 			await log(`Seek completed to ${seekTarget}ms`);
 		} catch (err: any) {
 			await log(`Seek failed: ${err?.message || err}`);
@@ -485,7 +483,7 @@ app.get("/volume", async (c) => {
 		const previousVolume = queue.volume;
 
 		await log(`Setting volume to ${value}...`);
-		await queue.setVolume(value);
+		await withPlayerNodeRetry(player, queue, log, "volume", () => queue.setVolume(value));
 		await log(`Volume set to ${queue.volume} (previous: ${previousVolume})`);
 
 		await s.write(
@@ -565,7 +563,7 @@ app.get("/loop", async (c) => {
 
 		if (repeatMode === "autoplay") {
 			queue.set("autoplay", true);
-			await queue.setRepeatMode(RM.OFF as any);
+			await withPlayerNodeRetry(player, queue, log, "loop", () => queue.setRepeatMode(RM.OFF as any));
 			// Trigger initial fill so tracks appear immediately
 			fillAutoplay(queue);
 		} else {
@@ -578,7 +576,7 @@ app.get("/loop", async (c) => {
 					await queue.queue.splice(i, 1);
 				}
 			}
-			await queue.setRepeatMode(repeatMode as any);
+			await withPlayerNodeRetry(player, queue, log, "loop", () => queue.setRepeatMode(repeatMode as any));
 		}
 
 		await log(`Loop mode set to ${repeatMode}`);
@@ -783,7 +781,7 @@ app.get("/jump", async (c) => {
 
 		// Remove all tracks before the target, then skip current
 		if (index > 0) await queue.queue.splice(0, index);
-		await queue.skip();
+		await withPlayerNodeRetry(player, queue, log, "jump", () => queue.skip());
 		await log("Jumped successfully");
 
 		await s.write(
@@ -918,7 +916,7 @@ app.get("/back", async (c) => {
 		try {
 			// lavalink-client has no previous(): prepend the previous track, then skip current.
 			await queue.queue.add(prevTrack as any, 0);
-			await queue.skip();
+			await withPlayerNodeRetry(player, queue, log, "back", () => queue.skip());
 			await log("Back successful");
 		} catch (err: any) {
 			await log(`Back failed: ${err.message}`);

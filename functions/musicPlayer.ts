@@ -803,7 +803,32 @@ function musicErrorMessage(err: any): string {
 
 function isKnownTransientMusicError(err: any): boolean {
 	const msg = musicErrorMessage(err);
-	return err?.name === "TimeoutError" || err?.code === 23 || err?.code === "ConnectionRefused" || msg.includes("The operation timed out") || msg.includes("Unable to connect") || msg.includes("ConnectionRefused") || msg.includes("The node is not connected") || msg.includes("Node is not connected") || msg.includes("fetch failed") || msg.includes("ECONNREFUSED");
+	return err?.name === "TimeoutError" || err?.code === 23 || err?.code === "ConnectionRefused" || err?.code === "ECONNRESET" || err?.code === "EPIPE" || err?.code === "ETIMEDOUT" || msg.includes("The operation timed out") || msg.includes("Unable to connect") || msg.includes("ConnectionRefused") || msg.includes("The node is not connected") || msg.includes("Node is not connected") || msg.includes("fetch failed") || msg.includes("ECONNREFUSED") || msg.includes("ECONNRESET") || msg.includes("EPIPE") || msg.includes("ETIMEDOUT");
+}
+
+const MUSIC_RETRYABLE_CODES = new Set(["ECONNRESET", "ECONNREFUSED", "EPIPE", "ETIMEDOUT", "ENOTFOUND", "EAI_AGAIN", "ConnectionRefused"]);
+
+/** True when the error looks like a dropped Lavalink connection (worth one retry after reconnect). */
+export function isMusicConnectionError(err: any): boolean {
+	if (!err) return false;
+	if (MUSIC_RETRYABLE_CODES.has(err?.code)) return true;
+	const msg = musicErrorMessage(err);
+	return msg.includes("ECONNRESET") || msg.includes("ECONNREFUSED") || msg.includes("EPIPE") || msg.includes("ETIMEDOUT") || msg.includes("fetch failed") || msg.includes("Unable to connect") || msg.includes("The node is not connected") || msg.includes("Node is not connected") || msg.includes("WebSocket was closed before the connection was established") || msg.includes("All Lavalink nodes failed to connect");
+}
+
+/** Run a Lavalink player op, retrying once after a node reconnect when the connection drops. Rethrows non-connection errors immediately and the last error if the retry also fails. */
+export async function withPlayerNodeRetry<T>(manager: any, guildPlayer: any, log: ((msg: string) => Promise<void>) | undefined, label: string, fn: () => Promise<T>): Promise<T> {
+	try {
+		return await fn();
+	} catch (err: any) {
+		if (!isMusicConnectionError(err)) throw err;
+		const nodeId = guildPlayer?.node?.id;
+		if (log) await log(`${label} hit connection error (${musicErrorMessage(err)}) — reconnecting node and retrying...`);
+		try {
+			if (nodeId) await ensureNodeConnected(manager, nodeId, log);
+		} catch {}
+		return await fn();
+	}
 }
 
 const MUSIC_LOG_COOLDOWN_MAX = 500;
@@ -1916,6 +1941,117 @@ function clientRequesterForPlayer(player: LavalinkPlayer) {
 	};
 }
 
+export /** Build recommendation search queries for a seed track, best source first with ytmsearch fallback last. */
+function recommendationQueries(seed: any): string[] {
+	const info = seed?.info || {};
+	const source = info.sourceName;
+	const id = String(info.identifier || "").trim() || null;
+	const meta = ((info.author || "") + " " + (info.title || "")).trim();
+	const queries: string[] = [];
+	if (source === "spotify" && id) queries.push("sprec:" + id);
+	else if (source === "applemusic" && id) queries.push("amrec:" + id);
+	else if (source === "deezer" && id) queries.push("dzrec:" + id);
+	else if ((source === "youtube" || source === "youtubemusic") && id) queries.push("ytrec:" + id);
+	if (meta) queries.push("ytmsearch:" + meta);
+	return queries;
+}
+
+/** Fetch recommendation tracks for a seed track. Tries true rec sources first (sprec/amrec/dzrec/ytrec), falls back to ytmsearch similarity. Tracks come back untagged - the caller sets requester flags. */
+/** Strip lone surrogates (JSON.stringify emits them raw, breaking strict parsers). Paired emoji survive. */
+function cleanRecText(s: any): string {
+	return String(s ?? "").replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "");
+}
+
+/** Score a candidate against the anchor track: same artist/label, shared title words, similar length, same source. Higher = closer atmosphere. Automix order breaks ties (sort is stable). */
+function scoreRecCandidate(anchor: any, t: any): number {
+	let s = 0;
+	const anchorAuthor = String(anchor?.info?.author || "")
+		.toLowerCase()
+		.trim();
+	const candAuthor = String(t?.info?.author || "")
+		.toLowerCase()
+		.trim();
+	if (anchorAuthor && candAuthor && (anchorAuthor === candAuthor || anchorAuthor.indexOf(candAuthor) >= 0 || candAuthor.indexOf(anchorAuthor) >= 0)) s += 4;
+	const words = (x: any) =>
+		String(x || "")
+			.toLowerCase()
+			.split(/[^a-z0-9]+/)
+			.filter((w: string) => w.length > 2);
+	const anchorWords: Record<string, boolean> = {};
+	for (const w of words(anchor?.info?.title)) anchorWords[w] = true;
+	let overlap = 0;
+	for (const w of words(t?.info?.title)) if (anchorWords[w]) overlap++;
+	s += Math.min(overlap, 4);
+	const anchorDur = Number(anchor?.info?.duration) || 0;
+	const candDur = Number(t?.info?.duration) || 0;
+	if (anchorDur > 0 && candDur > 0) {
+		const ratio = candDur / anchorDur;
+		if (ratio >= 0.6 && ratio <= 1.67) s += 2;
+	}
+	if (anchor?.info?.sourceName && anchor.info.sourceName === t?.info?.sourceName) s += 1;
+	return s;
+}
+
+/** True when a result is junk metadata (video-ID title, missing author, live stream). */
+function isJunkRec(t: any): boolean {
+	const author = String(t?.info?.author || "").trim();
+	if (!author) return true;
+	if (/^[A-Za-z0-9_-]{11}$/.test(String(t?.info?.title || "").trim())) return true;
+	if (t?.info?.isStream) return true;
+	return false;
+}
+
+/** Fetch recommendation tracks for a seed track, ranked by atmosphere. Pulls a pool from true rec sources first (sprec/amrec/dzrec/ytrec), falls back to ytmsearch similarity, then keeps the closest matches. Also seeds from the next queued track so results follow the queue vibe, not just one song. Tracks come back untagged - the caller sets requester flags. */
+export async function fetchRecommendedTracks(player: any, seedTrack: any, count: number, log?: (msg: string) => Promise<void>): Promise<any[]> {
+	const out: any[] = [];
+	if (!seedTrack || !(count > 0)) return out;
+	const anchor = seedTrack;
+	const seeds: any[] = [seedTrack];
+	const nextUp = player?.queue?.tracks?.[0];
+	if (nextUp && nextUp?.info?.identifier && nextUp.info.identifier !== seedTrack?.info?.identifier) seeds.push(nextUp);
+	const previousIds = new Set((player?.queue?.previous || []).map((t: any) => t?.info?.identifier).filter(Boolean));
+	const queuedIds = new Set((player?.queue?.tracks || []).map((t: any) => t?.info?.identifier).filter(Boolean));
+	const anchorTitle = String(anchor?.info?.title || "").toLowerCase();
+	const seen = new Set<string>();
+	const pool: { t: any; s: number }[] = [];
+	const poolCap = Math.min(Math.max(count * 4, 10), 25);
+	const seedRequester = (seedTrack.requester as any)?.isAutoplay ? undefined : seedTrack.requester;
+	for (const sd of seeds) {
+		for (const q of recommendationQueries(sd)) {
+			if (pool.length >= poolCap) break;
+			if (!player?.node?.connected) {
+				try {
+					await player.moveNode();
+				} catch {
+					break;
+				}
+			}
+			let res: any = null;
+			try {
+				if (log) await log("Recommendations: trying " + q + " ...");
+				res = await player.search({ query: q }, seedRequester);
+			} catch (err: any) {
+				if (log) await log("Recommendation source failed (" + musicErrorMessage(err) + ") - trying next...");
+				continue;
+			}
+			for (const t of res?.tracks || []) {
+				if (pool.length >= poolCap) break;
+				const tid = t?.info?.identifier;
+				if (!tid || seen.has(tid)) continue;
+				if (previousIds.has(tid) || queuedIds.has(tid)) continue;
+				if (isJunkRec(t)) continue;
+				const tTitle = String(t?.info?.title || "").toLowerCase();
+				if (anchorTitle && (tTitle.indexOf(anchorTitle) >= 0 || anchorTitle.indexOf(tTitle) >= 0)) continue;
+				seen.add(tid);
+				pool.push({ t: t, s: scoreRecCandidate(anchor, t) });
+			}
+		}
+	}
+	pool.sort((a, b) => b.s - a.s);
+	for (let k = 0; k < count && k < pool.length; k++) out.push(pool[k].t);
+	if (log) await log("Recommendations: picked " + out.length + " from " + pool.length + " candidates");
+	return out;
+}
 export async function fillAutoplay(player: LavalinkPlayer, baseTrack?: Track) {
 	if (!player.get("autoplay")) return;
 
@@ -1936,46 +2072,8 @@ export async function fillAutoplay(player: LavalinkPlayer, baseTrack?: Track) {
 				const track = player.queue.tracks[player.queue.tracks.length - 1] || player.queue.current || baseTrack;
 				if (!track) break;
 
-				const previousTracks = player.queue.previous.map((t) => t.info.identifier);
-				const queueTracks = player.queue.tracks.map((t) => t.info.identifier);
-
-				const source = track.info.sourceName;
-				let searchStr = `ytmsearch:${track.info.author} ${track.info.title}`;
-
-				if (source === "spotify") {
-					searchStr = `sprec:${track.info.identifier}`;
-				} else if (source === "applemusic") {
-					searchStr = `amrec:${track.info.identifier}`;
-				} else if (source === "deezer") {
-					searchStr = `dzrec:${track.info.identifier}`;
-				} else if (source === "youtube" || source === "youtubemusic") {
-					searchStr = `ytmsearch:${track.info.author} ${track.info.title}`;
-				}
-
-				if (!player.node?.connected) {
-					try {
-						await player.moveNode();
-					} catch {
-						break;
-					}
-				}
-
-				const res = await player.search({ query: searchStr }, (track.requester as any)?.isAutoplay ? undefined : track.requester);
-				if (!res.tracks?.length) break;
-
 				const needed = TARGET - currentAutoplayCount;
-				const toAdd = res.tracks
-					.filter((t) => {
-						const id = t.info.identifier;
-						if (!id) return false;
-						const isDuplicate = previousTracks.includes(id) || queueTracks.includes(id);
-						const titleA = t.info.title.toLowerCase();
-						const titleB = track.info.title.toLowerCase();
-						const isSimilarTitle = titleA.includes(titleB) || titleB.includes(titleA);
-						return !isDuplicate && !isSimilarTitle;
-					})
-					.slice(0, needed);
-
+				const toAdd = await fetchRecommendedTracks(player, track, needed);
 				if (toAdd.length === 0) break;
 
 				for (const t of toAdd) {

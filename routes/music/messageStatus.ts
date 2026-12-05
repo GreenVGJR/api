@@ -62,6 +62,24 @@ app.get("/messageStatus", async (c) => {
 					},
 				],
 			});
+			const contentExampleV2 = JSON.stringify({
+				flags: 32768,
+				components: [
+					{
+						type: 9,
+						components: [
+							{ type: 10, content: "# Now Playing\n[{title}]({url})" },
+							{ type: 10, content: "Requested by <@{requestedBy}> \u2022 {duration} \u2022 {source}" },
+						],
+						accessory: {
+							type: 11,
+							media: { url: "{thumbnail}" },
+						},
+					},
+					{ type: 14, divider: true },
+					{ type: 10, content: "Loop: {loop} \u2022 Volume: {volume}% \u2022 Queue: {queueSize}" },
+				],
+			});
 
 			if (type && statusStr !== undefined) {
 				const validTypes = ["trackStart", "queueEnd"];
@@ -171,8 +189,9 @@ app.get("/messageStatus", async (c) => {
 			await s.write(
 				`],"data":${JSON.stringify({
 					_warning: "For security reasons, you can't use alongside Expression Functions.",
-					_message: "Embed builder: https://www.discordutils.com/embed",
+					_message: ["Embed builder: https://www.discordutils.com/embed", "or Components V2 builder: https://discord.builders/en"],
 					_example: contentExample,
+					_exampleV2: contentExampleV2,
 					status: isActivePlayer,
 					message: isActivePlayer ? undefined : "No active player for this channel",
 					data: {

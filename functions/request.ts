@@ -1,5 +1,5 @@
 import { type Context } from "hono";
-import { normalizeCookies, youtubeVisitorKey, googleAuthKey, giphyKey, flickrKey, soundcloudKey, spotifyKey, spotifyKeyToken, mackOauth, tidalKeys, tidalKeysToken, deezerKeys, imgurKey, crunchyKey, saweriaBuildKey, keytidal, keytidalopen, setKeyTidal, instagramSession, twitterKey, twitterObj, refreshRedditAuth, syncRedditCookies, tiktokSessions, devianKey, magnificKey, solveMagnificPow, fetchMagnificChallenge, qcq_6uj, shazamSession, bat_2uw, hwo_6qi, getStartpageAuth, invalidateStartpageAuth, DATADOME_UA, fetchWithDatadome } from "./authRequest.js";
+import { normalizeCookies, youtubeVisitorKey, googleAuthKey, giphyKey, flickrKey, soundcloudKey, spotifyKey, spotifyKeyToken, mackOauth, tidalKeys, tidalKeysToken, deezerKeys, imgurKey, crunchyKey, saweriaBuildKey, keytidal, keytidalopen, setKeyTidal, instagramSession, twitterKey, twitterObj, refreshRedditAuth, syncRedditCookies, qqSession, tiktokSessions, devianKey, magnificKey, solveMagnificPow, fetchMagnificChallenge, qcq_6uj, shazamSession, bat_2uw, hwo_6qi, getStartpageAuth, invalidateStartpageAuth, DATADOME_UA, fetchWithDatadome } from "./authRequest.js";
 import { DISCORD_APPLICATION_INTEGRATION_TYPES, DISCORD_PERMISSIONS, PERMISSION_KEYS, DISCORD_CHANNEL_TYPES, DISCORD_STICKER_MAX_BYTES, DISCORD_STICKER_MAX_CONVERT_INPUT_BYTES, DISCORD_STICKER_MIME_TO_EXT, DISCORD_STICKER_CONVERT_MIME_TO_PNG, DISCORD_STICKER_CONVERT_EXT_TO_PNG, DISCORD_STICKER_EXT_TO_MIME, DISCORD_AUTOMOD_TRIGGER_TYPES, DISCORD_AUTOMOD_EVENT_TYPES, DISCORD_AUTOMOD_ACTION_TYPES, DISCORD_AUTOMOD_PRESET_TYPES, GOOGLE_TTS_REGION, resolveFlags, resolveApplicationFlags, listcodes } from "./types/index.js";
 
 import { browserRequest } from "./browserRequest.js";
@@ -2981,6 +2981,133 @@ export const KugouLyrics = async function KugouLyrics(que: string): Promise<any>
 	}
 };
 
+const QQ_MUSICU = "https://u.y.qq.com/cgi-bin/musicu.fcg";
+
+async function qqContext(): Promise<{ headers: Record<string, string>; guid: string }> {
+	const headers: Record<string, string> = { ...commonHeaders, Referer: "https://y.qq.com/", Origin: "https://y.qq.com" };
+	try {
+		const sess = await qqSession();
+		if (sess.cookie) headers.cookie = sess.cookie;
+		return { headers, guid: sess.guid || "" };
+	} catch {
+		return { headers, guid: "" };
+	}
+}
+
+function qqComm(guid: string): Record<string, any> {
+	return guid ? { ct: 19, cv: 1873, guid } : { ct: 19, cv: 1873 };
+}
+
+async function qqSearchSong(que: string): Promise<{ mid: string; id: number; name: string; singer: string } | null> {
+	const sctx = await qqContext();
+	const url = "https://c.y.qq.com/soso/fcgi-bin/search_for_qq_cp?g_tk=5381&uin=0&format=json&inCharset=utf-8&outCharset=utf-8&notice=0&platform=h5&needNewCode=1&w=" + encodeURIComponent(que) + "&zhidaqu=1&catZhida=1&t=0&flag_qc=1&ie=utf-8&sem=1&aggr=0&perpage=1&n=1&p=1&remoteplace=txt.yqq.song";
+	const res = await fetch(url, { headers: sctx.headers });
+	if (!res.ok) return null;
+	const data: any = await res.json().catch(() => null);
+	const songs: any[] = data?.data?.song?.list || [];
+	const first = Array.isArray(songs) ? songs[0] : null;
+	if (!first) return null;
+	const mid = String(first.songmid || first.mid || "");
+	const id = Number(first.songid || first.id || 0);
+	if (!mid && !id) return null;
+	const singer = Array.isArray(first.singer)
+		? first.singer
+				.map((s: any) => s?.name)
+				.filter(Boolean)
+				.join(", ")
+		: String(first.singername || first.singer || "");
+	const name = String(first.songname || first.name || first.title || que);
+	return { mid, id, name, singer };
+}
+function qqDecodeLyric(raw: any): string | null {
+	if (typeof raw !== "string" || !raw) return null;
+	try {
+		let compact = "";
+		for (const ch of raw) {
+			if (ch !== " " && ch !== "	" && ch !== "\n" && ch !== "\r") compact += ch;
+		}
+		if (!compact) return null;
+		const decoded = Buffer.from(compact, "base64").toString("utf-8");
+		if (decoded.indexOf("[") < 0) return raw;
+		const back = Buffer.from(decoded, "utf-8").toString("base64").split("=")[0];
+		if (back === compact.split("=")[0]) return decoded;
+	} catch {}
+	return raw;
+}
+function qqHeaderLine(line: string, title: string, artist: string): boolean {
+	const norm = (s: string) =>
+		String(s || "")
+			.toLowerCase()
+			.replace(/\s+/g, "");
+	const t = norm(title);
+	if (!t) return false;
+	const text = norm(line.replace(/\[\d{1,2}:\d{2}(?:[.:]\d{1,3})?\]/g, "").replace(/<[^>]*>/g, ""));
+	if (!text || text.indexOf(t) < 0) return false;
+	const parts = String(artist || "")
+		.split(/[,／/、;；&＋+×xX]/)
+		.map((p) => norm(p))
+		.filter((p) => p !== "");
+	if (parts.length === 0) return text === t;
+	return parts.some((p) => text.indexOf(p) >= 0);
+}
+
+function qqSplitLyrics(lrc: string, title?: string, artist?: string): { plain: string | null; synced: string | null } {
+	let lines = lrc.split("\n").filter((l) => !/^\[[a-zA-Z]+:[^\]]*\]$/.test(l.trim()));
+	while (lines.length > 0 && qqHeaderLine(lines[0], title || "", artist || "")) lines.shift();
+	const cleaned = lines.join("\n");
+	const plain =
+		cleaned
+			.split("\n")
+			.map((l) => l.replace(/\[\d{1,2}:\d{2}(?:[.:]\d{1,3})?\]/g, "").replace(/<[^>]*>/g, ""))
+			.filter((l) => l.trim())
+			.join("\n")
+			.trim() || null;
+	const synced = /\[\d{1,2}:\d{2}/.test(cleaned) ? cleaned.trim() || null : null;
+	return { plain, synced };
+}
+async function qqFetchLyrics(songId: number, title = "", artist = ""): Promise<{ plain: string | null; synced: string | null }> {
+	if (!songId) return { plain: null, synced: null };
+	const qctx = await qqContext();
+	try {
+		const res = await fetch(QQ_MUSICU, {
+			method: "POST",
+			headers: { ...qctx.headers, "Content-Type": "application/json" },
+			body: JSON.stringify({
+				comm: qqComm(qctx.guid),
+				"music.musichallSong.PlayLyricInfo": {
+					module: "music.musichallSong.PlayLyricInfo",
+					method: "GetPlayLyricInfo",
+					param: { trans: 1, songID: songId },
+				},
+			}),
+		});
+		if (!res.ok) return { plain: null, synced: null };
+		const data: any = await res.json().catch(() => null);
+		const song = data?.["music.musichallSong.PlayLyricInfo"] || data?.["music.musichallSong.PlayLyricInfo.GetPlayLyricInfo"];
+		const split = qqSplitLyrics(qqDecodeLyric((song?.data || song)?.lyric) || "", title, artist);
+		if (!split.plain) return { plain: null, synced: null };
+		return split;
+	} catch {
+		return { plain: null, synced: null };
+	}
+}
+export const QQLyrics = async function QQLyrics(que: string): Promise<any> {
+	if (!que) return null;
+	try {
+		const song = await qqSearchSong(que);
+		if (!song || (!song.mid && !song.id)) return { data: null };
+		const found = await qqFetchLyrics(song.id, song.name, song.singer);
+		if (!found.plain) return { data: null };
+		return {
+			data: { songmid: song.mid, songid: song.id, name: song.name, singer: song.singer },
+			lyrics: found.plain,
+			syncLyrics: found.synced,
+			footer: (song.singer ? song.singer + " - " : "") + song.name,
+		};
+	} catch {
+		return null;
+	}
+};
 export const Tidal = async function Tidal(que: string, refresh?: boolean, limits: number = 1): Promise<any> {
 	if (!que) return null;
 	if (refresh) {

@@ -2099,3 +2099,41 @@ export async function fetchWithDatadome(url: string, ua: string = DATADOME_UA, t
 		return null;
 	}
 }
+
+let qqSessionCache: { cookie: string; guid: string; exp: number } | null = null;
+let qqSessionInflight: Promise<{ cookie: string; guid: string }> | null = null;
+
+const qqFreshGuid = (): string => {
+	const hex = "0123456789ABCDEF";
+	let out = "";
+	const rnd = crypto.randomBytes(16);
+	for (let i = 0; i < 32; i++) out += hex[rnd[i] & 15];
+	return out;
+};
+
+/** QQ Music session jar (y.qq.com cookies + stable guid), cached for an hour. */
+export const qqSession = async (): Promise<{ cookie: string; guid: string }> => {
+	const now = Date.now();
+	if (qqSessionCache && qqSessionCache.exp > now) return { cookie: qqSessionCache.cookie, guid: qqSessionCache.guid };
+	if (qqSessionInflight) return qqSessionInflight;
+	qqSessionInflight = (async () => {
+		try {
+			let cookie = qqSessionCache?.cookie || "";
+			try {
+				const res = await fetch("https://y.qq.com/", { headers: { ...commonHeaders, Referer: "https://y.qq.com/" } });
+				const raw = typeof res.headers.getSetCookie === "function" ? res.headers.getSetCookie() : res.headers.get("set-cookie");
+				const harvested = normalizeCookies(raw as any);
+				if (harvested) cookie = harvested;
+			} catch {}
+			if (!/(?:^|;\s*)guid=/.test(cookie)) {
+				cookie = (cookie ? cookie + "; " : "") + "guid=" + qqFreshGuid();
+			}
+			const guid = /guid=([^;]+)/.exec(cookie)?.[1] || "";
+			qqSessionCache = { cookie, guid, exp: Date.now() + 3600 * 1000 };
+			return { cookie, guid };
+		} finally {
+			qqSessionInflight = null;
+		}
+	})();
+	return qqSessionInflight;
+};

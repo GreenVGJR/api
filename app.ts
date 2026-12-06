@@ -109,6 +109,7 @@ const API_ROUTES = {
 		["/lyrics/youtube?q=", "string"],
 		["/lyrics/spotify?q=", "string"],
 		["/lyrics/kugou?q=", "string"],
+		["/lyrics/qq?q=", "string"],
 		["/lyrics/shazam?q=", "string"],
 		["/lyrics/tidal?q=", "string"],
 		["/lyrics/deezer?q=", "string"],

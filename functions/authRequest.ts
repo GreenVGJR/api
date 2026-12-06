@@ -2121,6 +2121,9 @@ export const qqSession = async (): Promise<{ cookie: string; guid: string }> => 
 			let cookie = qqSessionCache?.cookie || "";
 			try {
 				const res = await fetch("https://y.qq.com/", { headers: { ...commonHeaders, Referer: "https://y.qq.com/" } });
+				try {
+					await res.body?.cancel();
+				} catch {}
 				const raw = typeof res.headers.getSetCookie === "function" ? res.headers.getSetCookie() : res.headers.get("set-cookie");
 				const harvested = normalizeCookies(raw as any);
 				if (harvested) cookie = harvested;

@@ -2999,9 +2999,8 @@ function qqComm(guid: string): Record<string, any> {
 }
 
 async function qqSearchSong(que: string): Promise<{ mid: string; id: number; name: string; singer: string } | null> {
-	const sctx = await qqContext();
 	const url = "https://c.y.qq.com/soso/fcgi-bin/search_for_qq_cp?g_tk=5381&uin=0&format=json&inCharset=utf-8&outCharset=utf-8&notice=0&platform=h5&needNewCode=1&w=" + encodeURIComponent(que) + "&zhidaqu=1&catZhida=1&t=0&flag_qc=1&ie=utf-8&sem=1&aggr=0&perpage=1&n=1&p=1&remoteplace=txt.yqq.song";
-	const res = await fetch(url, { headers: sctx.headers });
+	const res = await fetch(url, { headers: { ...commonHeaders, Referer: "https://y.qq.com/", Origin: "https://y.qq.com" } });
 	if (!res.ok) return null;
 	const data: any = await res.json().catch(() => null);
 	const songs: any[] = data?.data?.song?.list || [];
@@ -3065,15 +3064,14 @@ function qqSplitLyrics(lrc: string, title?: string, artist?: string): { plain: s
 	const synced = /\[\d{1,2}:\d{2}/.test(cleaned) ? cleaned.trim() || null : null;
 	return { plain, synced };
 }
-async function qqFetchLyrics(songId: number, title = "", artist = ""): Promise<{ plain: string | null; synced: string | null }> {
+async function qqFetchLyrics(songId: number, title = "", artist = "", ctx: { headers: Record<string, string>; guid: string }): Promise<{ plain: string | null; synced: string | null }> {
 	if (!songId) return { plain: null, synced: null };
-	const qctx = await qqContext();
 	try {
 		const res = await fetch(QQ_MUSICU, {
 			method: "POST",
-			headers: { ...qctx.headers, "Content-Type": "application/json" },
+			headers: { ...ctx.headers, "Content-Type": "application/json" },
 			body: JSON.stringify({
-				comm: qqComm(qctx.guid),
+				comm: qqComm(ctx.guid),
 				"music.musichallSong.PlayLyricInfo": {
 					module: "music.musichallSong.PlayLyricInfo",
 					method: "GetPlayLyricInfo",
@@ -3094,9 +3092,10 @@ async function qqFetchLyrics(songId: number, title = "", artist = ""): Promise<{
 export const QQLyrics = async function QQLyrics(que: string): Promise<any> {
 	if (!que) return null;
 	try {
+		const ctxPromise = qqContext();
 		const song = await qqSearchSong(que);
 		if (!song || (!song.mid && !song.id)) return { data: null };
-		const found = await qqFetchLyrics(song.id, song.name, song.singer);
+		const found = await qqFetchLyrics(song.id, song.name, song.singer, await ctxPromise);
 		if (!found.plain) return { data: null };
 		return {
 			data: { songmid: song.mid, songid: song.id, name: song.name, singer: song.singer },

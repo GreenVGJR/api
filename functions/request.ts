@@ -19645,6 +19645,118 @@ export async function duckChat(model: string, prompt: string, conversationId: st
 	}
 }
 
+export type DeeprelayResult = {
+	_message: string;
+	model: string;
+	conversation: string;
+	response: string;
+	reasoning: string;
+};
+
+/** Backwards-compatible alias from when only DeepSeek existed. */
+export type DeepseekResult = DeeprelayResult;
+
+const DEEPRELAY_URL = "https://api.deeprelay.ai/v1/chat/completions";
+const DEEPSEEK_MODEL = "deeprelay/deepseek-v4.1-flash";
+const DEEPSEEK_MODEL_ALIAS = "deeprelay/deepseek-v4-1-flash";
+const GLM_MODEL = "deeprelay/glm-5.3-flash";
+const deeprelayKey = (): string => (process.env.DEEPRELAY_KEY || process.env.DEEPSEEK_KEY || "").trim();
+
+const isUnknownDeepseekModel = (err: any): boolean => {
+	if (!err || typeof err !== "object") return false;
+	if ((err as any).status === 404) return true;
+	const msg = String((err as any).message || "").toLowerCase();
+	if (msg.includes("model_not_found")) return true;
+	return msg.includes("model") && (msg.includes("not found") || msg.includes("does not exist") || msg.includes("unknown model"));
+};
+
+const deepseekMessageText = (value: any): string => {
+	if (typeof value === "string") return value;
+	if (Array.isArray(value)) {
+		return value.map((p) => (typeof p === "string" ? p : typeof p?.text === "string" ? p.text : "")).join("");
+	}
+	return "";
+};
+
+const deepseekCleanText = (s: any): string => String(s ?? "").replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "");
+
+async function deepseekOnce(model: string, messages: { role: string; content: string }[], reasoning: string, key: string): Promise<{ content: string; reasoning: string }> {
+	const body: Record<string, any> = { model, messages, stream: false };
+	body.reasoning_effort = reasoning && reasoning !== "none" ? reasoning : "none";
+	let res: Response;
+	try {
+		res = await fetch(DEEPRELAY_URL, {
+			method: "POST",
+			headers: { Authorization: "Bearer " + key, "Content-Type": "application/json" },
+			body: JSON.stringify(body),
+		});
+	} catch (e: any) {
+		throw new Error("DeepRelay request failed: " + (e?.message || String(e)));
+	}
+	let parsed: any = null;
+	try {
+		parsed = JSON.parse(await res.text());
+	} catch {
+		parsed = null;
+	}
+	if (!res.ok || !parsed) {
+		const upstream = parsed?.error?.message || parsed?.error || parsed?.message || "";
+		const err: any = new Error(typeof upstream === "string" && upstream ? upstream : "DeepRelay request failed: " + res.status);
+		err.status = res.status;
+		throw err;
+	}
+	const msg = parsed?.choices?.[0]?.message;
+	const content = deepseekCleanText(deepseekMessageText(msg?.content));
+	const thinking = deepseekCleanText(typeof msg?.reasoning_content === "string" ? msg.reasoning_content : typeof msg?.reasoning === "string" ? msg.reasoning : "");
+	if (!content && !thinking) throw new Error("Upstream returned empty response");
+	return { content, reasoning: thinking };
+}
+
+async function deeprelayChatWithModels(primaryModel: string, aliasModel: string, prompt: string, conversationId: string, turns: ChatTurn[], reasoning?: string): Promise<DeeprelayResult | { error: string }> {
+	const { saveChatConversation } = await import("./cfPlayground.js");
+	const key = deeprelayKey();
+	if (!key) return { error: "DEEPRELAY_KEY is not set in environment" };
+	if (prompt.trim() === "") return { error: "Nothing to do" };
+	const effort = (reasoning || "").toLowerCase();
+	// Reasoning levels are validated per route against each model's supported efforts.
+
+	try {
+		const messages: { role: string; content: string }[] = [...turns.map((t) => ({ role: t.role, content: t.content })), { role: "user", content: prompt }];
+		let used = primaryModel;
+		let out = { content: "", reasoning: "" };
+		try {
+			out = await deepseekOnce(used, messages, effort, key);
+		} catch (error: any) {
+			if (isUnknownDeepseekModel(error) && used !== aliasModel) {
+				used = aliasModel;
+				out = await deepseekOnce(used, messages, effort, key);
+			} else {
+				throw error;
+			}
+		}
+		const completed: ChatTurn[] = [...turns, { role: "user", content: prompt }, { role: "assistant", content: out.content }];
+		const saved = saveChatConversation(conversationId, completed);
+		if ("error" in saved) return { error: "Failed to save conversation: " + saved.error };
+
+		return {
+			_message: "This endpoint using Paid models. Enjoy",
+			model: used,
+			conversation: conversationId,
+			response: out.content,
+			reasoning: out.reasoning,
+		};
+	} catch (error) {
+		return { error: error instanceof Error ? error.message : "DeepRelay request failed" };
+	}
+}
+export async function deepseekChat(prompt: string, conversationId: string, turns: ChatTurn[], reasoning?: string): Promise<DeeprelayResult | { error: string }> {
+	return deeprelayChatWithModels(DEEPSEEK_MODEL, DEEPSEEK_MODEL_ALIAS, prompt, conversationId, turns, reasoning);
+}
+
+export async function glmChat(prompt: string, conversationId: string, turns: ChatTurn[], reasoning?: string): Promise<DeeprelayResult | { error: string }> {
+	// GLM has no aliases: primary doubles as its own alias so unknown-model errors are never retried.
+	return deeprelayChatWithModels(GLM_MODEL, GLM_MODEL, prompt, conversationId, turns, reasoning);
+}
 const REDDIT_TOKEN_URL = "https://www.reddit.com/svc/shreddit/token";
 const REDDIT_ANSWERS_URL = "https://answers.reddit.com/v1/answers";
 const REDDIT_SOURCE = "TYPEAHEAD_EXPANDED_SEARCH_BAR";

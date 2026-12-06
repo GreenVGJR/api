@@ -89,7 +89,7 @@ export const chatConversations = {
 	ready(): boolean {
 		return checkKey();
 	},
-	get(id: string): ChatConversationRow | DatabaseError | null {
+	get(id: string): ChatConversationRow | DatabaseError | { expired: true } | null {
 		if (!checkKey()) return { error: "Database key (DB_KEY) is not set in environment" };
 		const row = db.prepare("SELECT value, updated_at FROM chat_conversations WHERE id = ?").get(id) as {
 			value: string;
@@ -97,8 +97,8 @@ export const chatConversations = {
 		} | null;
 		if (!row) return null;
 		if (row.updated_at < Date.now() - CHAT_CONVERSATION_TTL_MS) {
-			db.prepare("DELETE FROM chat_conversations WHERE id = ?").run(id);
-			return null;
+			// Keep the row so callers can tell expired apart from never-issued; sweeps purge it later.
+			return { expired: true };
 		}
 		try {
 			return { value: decryptStrict(row.value), updatedAt: row.updated_at };

@@ -43,8 +43,9 @@ export const DEFAULT_CHAT_SYSTEM = "You are a helpful assistant. Do not repeat t
 
 export const CHAT_LIMITS = {
 	prompt: 6000,
-	conversation: 6000,
-	turns: 20,
+	conversation: 30000,
+	turns: 100,
+	minTurns: 10,
 	// The playground demo stores at most 10 user messages per room/conversation.
 	roomUserTurns: 10,
 	url: 8000,
@@ -151,6 +152,18 @@ function cacheSet(key: string, result: ChatResult) {
 		if (oldest !== undefined) cache.delete(oldest);
 	}
 	cache.set(key, { expires: Date.now() + CACHE_TTL_MS, result });
+}
+
+/** Drop cached responses for a conversation (used when its history is deleted). */
+export function clearChatCache(conversationId: string): number {
+	let removed = 0;
+	for (const key of cache.keys()) {
+		if (key.split("\0")[1] === conversationId) {
+			cache.delete(key);
+			removed++;
+		}
+	}
+	return removed;
 }
 
 function clearConnectTimer() {
@@ -557,7 +570,7 @@ function isRetryable(message: string) {
 
 function trimConversationTurns(turns: ChatTurn[]): ChatTurn[] {
 	let start = Math.max(0, turns.length - CHAT_LIMITS.turns);
-	const minStart = Math.max(0, turns.length - 2);
+	const minStart = Math.max(0, turns.length - CHAT_LIMITS.minTurns);
 	let total = 0;
 	for (let i = start; i < turns.length; i++) total += turns[i].content.length;
 	while (start < minStart && total > CHAT_LIMITS.conversation) {
@@ -599,8 +612,12 @@ export function loadChatConversation(raw?: string): { conversation: LoadedConver
 	if (!CONVERSATION_ID_RE.test(raw)) return { error: "Invalid conversation id" };
 
 	const stored = chatConversations.get(raw);
-	if (stored === null) return { error: "Conversation not found or expired" };
+	if (stored === null) return { error: "Invalid conversation id" };
 	if ("error" in stored) return { error: stored.error };
+	if ("expired" in stored) {
+		// Reuse genuinely expired ids as fresh conversations under the same id.
+		return { conversation: { id: raw, turns: [] } };
+	}
 
 	let parsed: unknown;
 	try {

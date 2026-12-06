@@ -116,17 +116,19 @@ const API_ROUTES = {
 	tools: {
 		ai: {
 			chat: [
-				["/tools/chat/history?conversation=", "string"],
+				["/tools/chat/history?conversation=&delete=", "string", "enum:true,false"],
+				["/tools/chat/deepseek?prompt=&conversation=&reasoning=", "string", "string", "enum:none,minimal,low,medium,high,xhigh,max"],
+				["/tools/chat/glm?prompt=&conversation=&reasoning=", "string", "string", "enum:none,minimal,low,medium,high,xhigh"],
 				["/tools/chat/zai?prompt=&conversation=", "string", "string"],
+				["/tools/chat/haiku?prompt=&conversation=", "string", "string"],
 				["/tools/chat/gpt?prompt=&conversation=", "string", "string"],
 				["/tools/chat/gpt/luna?prompt=&conversation=", "string", "string"],
 				["/tools/chat/gpt/mini?prompt=&conversation=", "string", "string"],
-				["/tools/chat/haiku?prompt=&conversation=", "string", "string"],
 				["/tools/chat/mistral?prompt=&conversation=", "string", "string"],
-				["/tools/chat/reddit/ask?prompt=", "string"],
 				["/tools/chat/gemma?prompt=&conversation=", "string", "string"],
 				["/tools/chat/nemotron?prompt=&conversation=", "string", "string"],
 				["/tools/chat/qwen?prompt=&conversation=", "string", "string"],
+				["/tools/chat/reddit/ask?prompt=", "string"],
 			],
 			image_generation: [
 				["/tools/ai-image/flux_schnell?prompt=", "string"],

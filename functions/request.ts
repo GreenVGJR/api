@@ -3594,6 +3594,134 @@ export const findLangCode = (input?: string): string | null => {
 	return null;
 };
 
+const translateBuildResult = (que: string, lFrom: string | undefined, lTo: string | undefined, sourceLang: string, targetLang: string, translatedText: string, detectedSrc: string | null, kind: string, accuracy: any = null) => {
+	const src = detectedSrc || sourceLang;
+	return {
+		response: translatedText,
+		data: {
+			query: que,
+			fromLang: [src, listcodes.find((l) => l.code === src)?.name || src],
+			toLang: [targetLang, listcodes.find((l) => l.code === targetLang)?.name || targetLang],
+			translateType: [lFrom && lTo ? "specific" : "auto", kind],
+			accuracy: accuracy ?? "",
+		},
+	};
+};
+
+const translateWebFallback = async (text: string, sl: string, tl: string): Promise<{ text: string; src: string | null } | null> => {
+	try {
+		const wiz = await getGoogleTtsWiz();
+		const rpcId = "MkEWBc";
+		const query = new URLSearchParams({
+			rpcids: rpcId,
+			"f.sid": wiz.fSid,
+			bl: wiz.bl,
+			hl: "en-US",
+			"soc-app": "1",
+			"soc-platform": "1",
+			"soc-device": "1",
+			_reqid: String(Math.floor(1000 + Math.random() * 9000)),
+			rt: "c",
+		});
+		const body = new URLSearchParams();
+		body.set("f.req", JSON.stringify([[[rpcId, JSON.stringify([[text, sl, tl, true], [null]]), null, "generic"]]]));
+		if (wiz.at) body.set("at", wiz.at);
+		const res = await fetch("https://translate.google.com/_/TranslateWebserverUi/data/batchexecute?" + query.toString(), {
+			method: "POST",
+			headers: {
+				"Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+				...commonHeaders,
+				...(googleTtsCookies ? { Cookie: googleTtsCookies } : {}),
+			},
+			body: body.toString(),
+		});
+		if (!res.ok) return null;
+		const respText = await res.text();
+		const m = respText.match(/\d+/);
+		if (!m) return null;
+		const start = (m.index ?? 0) + m[0].length;
+		const envelopes = JSON.parse(respText.slice(start, start + Number(m[0])));
+		const payloadStr = envelopes?.[0]?.[2];
+		if (!payloadStr) return null;
+		const parsed = JSON.parse(payloadStr);
+		const segs = parsed?.[1]?.[0]?.[0]?.[5];
+		let out = "";
+		if (Array.isArray(segs)) {
+			for (const obj of segs) if (obj?.[0]) out += obj[0];
+		} else {
+			out = String(parsed?.[1]?.[0]?.[0]?.[0] || "");
+		}
+		if (!out) return null;
+		const src = parsed?.[2] || parsed?.[1]?.[3] || null;
+		return { text: out, src: typeof src === "string" ? src : null };
+	} catch {
+		return null;
+	}
+};
+
+const translateDictFallback = async (text: string, sl: string, tl: string): Promise<{ text: string; src: string | null } | null> => {
+	try {
+		const res = await fetch("https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=" + sl + "&tl=" + tl + "&q=" + encodeURIComponent(text), {
+			headers: { ...commonHeaders, Referer: "https://translate.google.com/" },
+		});
+		if (!res.ok) return null;
+		const data: any = await res.json().catch(() => null);
+		const out = String(data?.[0]?.[0] || "");
+		if (!out) return null;
+		const src = typeof data?.[0]?.[1] === "string" ? data[0][1] : null;
+		return { text: out, src };
+	} catch {
+		return null;
+	}
+};
+
+const translateAtFallback = async (text: string, sl: string, tl: string): Promise<{ text: string; src: string | null; conf: number | null } | null> => {
+	try {
+		const res = await fetch("https://translate.googleapis.com/translate_a/single?client=at&sl=" + sl + "&tl=" + tl + "&dt=t&q=" + encodeURIComponent(text), {
+			headers: commonHeaders,
+		});
+		if (!res.ok) return null;
+		const data: any = await res.json().catch(() => null);
+		const segs = Array.isArray(data?.[0]) ? data[0] : null;
+		let out = "";
+		if (segs) for (const s of segs) if (s?.[0]) out += s[0];
+		if (!out) return null;
+		const src = typeof data?.[2] === "string" ? data[2] : null;
+		const nested = Array.isArray(data?.[8]?.[0]?.[2]) ? data[8][0][2][0] : null;
+		const conf = typeof nested === "number" ? nested : typeof data?.[6] === "number" ? data[6] : null;
+		return { text: out, src, conf };
+	} catch {
+		return null;
+	}
+};
+
+const translateCloudFallback = async (text: string, sl: string, tl: string): Promise<{ text: string; src: string | null } | null> => {
+	try {
+		const key = process.env.GOOG_EX || "";
+		const rx = process.env.GOOG_RX || "";
+		if (!key) return null;
+		const res = await fetch("https://translation.googleapis.com/language/translate/v2", {
+			method: "POST",
+			headers: {
+				...commonHeaders,
+				"Content-Type": "application/json; charset=utf-8",
+				Referer: rx,
+				"X-Goog-Api-Key": key,
+			},
+			body: JSON.stringify({ q: text, target: tl, ...(sl !== "auto" ? { source: sl } : {}), format: "text" }),
+		});
+		if (!res.ok) return null;
+		const data: any = await res.json().catch(() => null);
+		const t = data?.data?.translations?.[0];
+		const out = decodeHTML(String(t?.translatedText || ""));
+		if (!out) return null;
+		const src = typeof t?.detectedSourceLanguage === "string" ? t.detectedSourceLanguage : sl !== "auto" ? sl : null;
+		return { text: out, src };
+	} catch {
+		return null;
+	}
+};
+
 export const Translate = async function Translate(que: string, from?: string, to?: string) {
 	if (!que) return null;
 
@@ -3603,41 +3731,47 @@ export const Translate = async function Translate(que: string, from?: string, to
 	const sourceLang = findLangCode(lFrom) || "auto";
 	const targetLang = findLangCode(lTo) || "en";
 
-	const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${sourceLang}&tl=${targetLang}&dt=t&dt=bd&dj=1&q=${encodeURIComponent(que)}`;
-
+	let lastStatus: number | null = null;
 	try {
-		const response = await fetch(url, {
+		const response = await fetch("https://translate.googleapis.com/translate_a/single?client=gtx&sl=" + sourceLang + "&tl=" + targetLang + "&dt=t&dt=bd&dj=1&q=" + encodeURIComponent(que), {
 			headers: commonHeaders,
 		});
-
-		if (response.status !== 200) {
-			return {
-				error: `${response.status} - Can't process this`,
-			};
+		if (response.status === 200) {
+			const data: any = await response.json().catch(() => null);
+			let translatedText = "";
+			if (data?.sentences) {
+				translatedText = data.sentences.map((s: any) => s.trans).join("");
+			}
+			if (translatedText) {
+				return translateBuildResult(que, lFrom, lTo, sourceLang, targetLang, translatedText, data.src || sourceLang, "flash", data?.ld_result?.srclangs_confidences?.[0] ? new String(data.ld_result.srclangs_confidences[0] * 100) : null);
+			}
+			lastStatus = 200;
+		} else {
+			lastStatus = response.status;
 		}
-
-		const data: any = await response.json();
-
-		let translatedText = "";
-		if (data.sentences) {
-			translatedText = data.sentences.map((s: any) => s.trans).join("");
-		}
-
-		return {
-			response: translatedText,
-			data: {
-				query: que,
-				fromLang: [data.src || sourceLang, listcodes.find((l) => l.code === (data.src || sourceLang))?.name || sourceLang],
-				toLang: [targetLang, listcodes.find((l) => l.code === targetLang)?.name || targetLang],
-				translateType: [lFrom && lTo ? "specific" : "auto", "flash"],
-				accuracy: data?.ld_result?.srclangs_confidences?.[0] ? new String(data?.ld_result?.srclangs_confidences?.[0] * 100) : null,
-			},
-		};
 	} catch {
-		return null;
+		lastStatus = lastStatus ?? null;
 	}
-};
 
+	const web = await translateWebFallback(que, sourceLang, targetLang);
+	if (web) return translateBuildResult(que, lFrom, lTo, sourceLang, targetLang, web.text, web.src || sourceLang, "web");
+
+	const dict = await translateDictFallback(que, sourceLang, targetLang);
+	if (dict) return translateBuildResult(que, lFrom, lTo, sourceLang, targetLang, dict.text, dict.src || sourceLang, "dict");
+
+	const at = await translateAtFallback(que, sourceLang, targetLang);
+	if (at) return translateBuildResult(que, lFrom, lTo, sourceLang, targetLang, at.text, at.src || sourceLang, "at", at.conf !== null ? new String(at.conf * 100) : null);
+
+	const cloud = await translateCloudFallback(que, sourceLang, targetLang);
+	if (cloud) return translateBuildResult(que, lFrom, lTo, sourceLang, targetLang, cloud.text, cloud.src || sourceLang, "cloud");
+
+	if (lastStatus !== null && lastStatus !== 200) {
+		return {
+			error: lastStatus + " - Can't process this",
+		};
+	}
+	return null;
+};
 function cleanTranscriptText(text: any) {
 	return decodeHTML(
 		String(text || "")

@@ -13,7 +13,7 @@ app.get("/translate", async (c) => {
 	}
 	const from = c.req.query("from");
 	const to = c.req.query("to");
-	c.header("X-Route", "translate.googleapis.com");
+	c.header("X-Route", "translate.googleapis.com, translate.google.com, clients5.google.com, translation.googleapis.com");
 	return await dispatch(c, () => Translate(query, from, to));
 });
 

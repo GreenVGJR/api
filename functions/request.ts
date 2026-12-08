@@ -17649,6 +17649,70 @@ export const Pixabay = async function Pixabay(query: string) {
 	}
 };
 
+const extractSnapFlightText = (page: string): string => {
+	let out = "";
+	const re = /self\.__next_f\.push\(\[1,("(?:[^"\\]|\\.)*")\]\)/g;
+	let m: RegExpExecArray | null;
+	let guard = 0;
+	while ((m = re.exec(page)) && guard++ < 500) {
+		try {
+			out += JSON.parse(m[1]);
+		} catch {}
+	}
+	return out;
+};
+const extractSnapJsonObjectAt = (text: string, keyIdx: number): any | null => {
+	let depth = 0;
+	let start = -1;
+	let instr = false;
+	for (let k = keyIdx - 1; k >= 0 && keyIdx - k < 30000; k--) {
+		const ch = text[k];
+		if (ch === '"') {
+			let bs = 0;
+			let j = k - 1;
+			while (j >= 0 && text[j] === "\\") {
+				bs++;
+				j--;
+			}
+			if (bs % 2 === 0) instr = !instr;
+		} else if (!instr) {
+			if (ch === "}") depth++;
+			else if (ch === "{") {
+				if (depth === 0) {
+					start = k;
+					break;
+				}
+				depth--;
+			}
+		}
+	}
+	if (start < 0) return null;
+	let d = 0;
+	instr = false;
+	let esc = false;
+	for (let k = start; k < text.length; k++) {
+		const ch = text[k];
+		if (instr) {
+			if (esc) esc = false;
+			else if (ch === "\\") esc = true;
+			else if (ch === '"') instr = false;
+		} else {
+			if (ch === '"') instr = true;
+			else if (ch === "{") d++;
+			else if (ch === "}") {
+				d--;
+				if (d === 0) {
+					try {
+						return JSON.parse(text.slice(start, k + 1));
+					} catch {
+						return null;
+					}
+				}
+			}
+		}
+	}
+	return null;
+};
 export const SnapchatProfile = async function SnapchatProfile(query: string) {
 	if (!query) return null;
 	try {
@@ -17666,17 +17730,143 @@ export const SnapchatProfile = async function SnapchatProfile(query: string) {
 			finalres = JSON.parse(res.split('script id="__NEXT_DATA__" type="application/json">')?.[1]?.split("</script>")?.[0]);
 		} catch {}
 
-		if (finalres?.props?.pageProps?.status) return { data: null };
-		const { viewerInfo, localization, showSnapExpiredToast, lensCursor, curatedHighlightsCursor, spotlightHighlightsCursor, gaid, locale, messages, serverSideConfigs, ...secres } = finalres.props.pageProps;
+		if (finalres?.props?.pageProps && !finalres.props.pageProps.status) {
+			const { viewerInfo, localization, showSnapExpiredToast, lensCursor, curatedHighlightsCursor, spotlightHighlightsCursor, gaid, locale, messages, serverSideConfigs, ...secres } = finalres.props.pageProps;
+			return {
+				data: {
+					...secres,
+					...(secres?.encodedSpotlightComments
+						? {
+								encodedSpotlightComments: JSON.parse(secres.encodedSpotlightComments).flat(Infinity),
+							}
+						: {}),
+					userProfile: secres?.userProfile?.publicProfileInfo || null,
+				},
+			};
+		}
+
+		const html: string = typeof res === "string" ? res : "";
+		const flight = extractSnapFlightText(html);
+		let flightProfile: any = null;
+		const ppKey = flight.indexOf('"publicProfile":');
+		if (ppKey >= 0) {
+			const unameKey = flight.indexOf('"username"', ppKey + 17);
+			if (unameKey >= 0) flightProfile = extractSnapJsonObjectAt(flight, unameKey);
+		}
+		const tiles: any[] = [];
+		const players: any[] = [];
+		{
+			let idx = -1;
+			let guard = 0;
+			while ((idx = flight.indexOf('"viewCount":', idx + 1)) >= 0 && guard++ < 300) {
+				const obj = extractSnapJsonObjectAt(flight, idx);
+				if (!obj || typeof obj.viewCount !== "number") continue;
+				if (typeof obj.href === "string") tiles.push(obj);
+				else if (typeof obj.videoUrl === "string") players.push(obj);
+			}
+		}
+		const playerBySnap: Record<string, any> = {};
+		const playerByCounts: Record<string, any> = {};
+		for (const p of players) {
+			const key = p.rawSnapId || p.id;
+			if (key) playerBySnap[String(key)] = p;
+			playerByCounts[[p.viewCount, p.likeCount, p.commentCount, p.shareCount].join("|")] = p;
+		}
+		const seenHrefs = new Set<string>();
+		const posts: any[] = [];
+		for (const t of tiles) {
+			if (!t.href || seenHrefs.has(t.href)) continue;
+			seenHrefs.add(t.href);
+			const href: string = t.href;
+			const segs = href.split("/");
+			const sid = segs.length ? segs[segs.length - 1] : null;
+			const countsKey = [t.viewCount, t.likeCount, t.commentCount, t.shareCount].join("|");
+			const pl = (sid && playerBySnap[sid]) || playerByCounts[countsKey] || null;
+			const type = href.includes("/spotlight/") ? "spotlight" : href.includes("/highlight/") ? "highlight" : "unknown";
+			posts.push({
+				id: sid || t.id || null,
+				type,
+				title: t.title ? decodeHTML(String(t.title)) : null,
+				description: t.description ? decodeHTML(String(t.description)) : null,
+				caption: pl && pl.caption ? decodeHTML(String(pl.caption)) : null,
+				creatorName: t.creatorName || (pl && pl.creatorName) || null,
+				url: href.startsWith("http") ? href : "https://www.snapchat.com" + href,
+				thumbnailUrl: t.thumbnailUrl || null,
+				previewUrl: t.videoPreviewUrl || null,
+				posterUrl: (pl && pl.posterUrl) || null,
+				videoUrl: (pl && pl.videoUrl) || null,
+				transcriptUrl: (pl && pl.transcriptUrl) || null,
+				viewCount: t.viewCount,
+				likeCount: t.likeCount,
+				commentCount: t.commentCount,
+				shareCount: t.shareCount,
+				recommendCount: pl && typeof pl.recommendCount === "number" ? pl.recommendCount : null,
+				uploadTimestampMs: (pl && pl.uploadTimestampMs) || null,
+				keywords: Array.isArray(t.keywords) ? t.keywords : [],
+			});
+		}
+		const pickText = (re: RegExp): string | null => {
+			const m = html.match(re);
+			if (!m) return null;
+			const v = (m[1] || "").trim();
+			return v ? decodeHTML(v) : null;
+		};
+		const htmlDisplayName = pickText(/data-testid="user-profile-display-name"[^>]*>([^<]+)</);
+		const htmlHandle = pickText(/data-testid="user-profile-handle"[^>]*>([^<]+)</);
+		const handle = (flightProfile && flightProfile.username) || htmlHandle || null;
+		const displayName = (flightProfile && flightProfile.title) || htmlDisplayName || null;
+		const subscriberCountText = pickText(/data-testid="profile-subscriber-count"[^>]*>([^<]+)</);
+		const lastUpdatedText = pickText(/data-testid="profile-last-updated"[^>]*>([^<]+)</);
+		const rawUpdated = flightProfile && Number(flightProfile.lastUpdateTimestampMs);
+		const lastUpdated = rawUpdated && Number.isFinite(rawUpdated) && rawUpdated > 0 ? Math.floor(rawUpdated / 1000) : lastUpdatedText && Number.isFinite(Date.parse(lastUpdatedText.replace(/^Last updated\s*/i, ""))) ? Math.floor(Date.parse(lastUpdatedText.replace(/^Last updated\s*/i, "")) / 1000) : null;
+		let avatar: string | null = (flightProfile && flightProfile.profilePictureUrl) || null;
+		if (!avatar) {
+			const avatarTag = html.match(/<img[^>]*alt="[^"]*profile picture"[^>]*>/i)?.[0] || html.match(/<img[^>]*class="[^"]*avatar[^"]*"[^>]*>/i)?.[0] || null;
+			if (avatarTag) avatar = avatarTag.match(/src="([^"]+)"/)?.[1] || null;
+		}
+		const htmlBadge = html.match(/data-testid="profile-badge"[^>]*?data-badge="([^"]+)"/)?.[1] || html.match(/data-badge="([^"]+)"[^>]*?data-testid="profile-badge"/)?.[1] || null;
+		const badge = (flightProfile && flightProfile.badge) || htmlBadge || null;
+		const pageTitle = pickText(/<title[^>]*>(.*?)<\/title>/s);
+		const canonical = html.match(/<link rel="canonical"[^>]*href="([^"]+)"/)?.[1] || null;
+		const ogTitle = html.match(/<meta property="og:title" content="([^"]*)"/)?.[1] || null;
+		const ogDescription = html.match(/<meta property="og:description" content="([^"]*)"/)?.[1] || null;
+		const ogImage = html.match(/<meta property="og:image" content="([^"]*)"/)?.[1] || null;
+
+		if (!handle && !displayName && posts.length === 0) return { data: null };
+		const username = handle || query;
 		return {
 			data: {
-				...secres,
-				...(secres?.encodedSpotlightComments
-					? {
-							encodedSpotlightComments: JSON.parse(secres.encodedSpotlightComments).flat(Infinity),
-						}
-					: {}),
-				userProfile: secres?.userProfile?.publicProfileInfo || null,
+				handle: username,
+				displayName: displayName || null,
+				bio: (flightProfile && flightProfile.bio) || null,
+				subscriberCount: flightProfile && typeof flightProfile.subscriberCount === "number" ? flightProfile.subscriberCount : null,
+				subscriberCountText: subscriberCountText || null,
+				lastUpdated: lastUpdated || null,
+				avatar,
+				heroImage: (flightProfile && flightProfile.squareHeroImageUrl) || null,
+				verified: badge !== null,
+				badge,
+				category: flightProfile && typeof flightProfile.category === "number" ? flightProfile.category : null,
+				tier: flightProfile && typeof flightProfile.tier === "number" ? flightProfile.tier : null,
+				websiteUrl: (flightProfile && flightProfile.websiteUrl) || null,
+				userId: (flightProfile && flightProfile.userId) || null,
+				relatedAccounts: flightProfile && Array.isArray(flightProfile.relatedAccounts) ? flightProfile.relatedAccounts : [],
+				title: pageTitle,
+				canonical,
+				ogTitle: ogTitle ? decodeHTML(ogTitle) : null,
+				ogDescription: ogDescription ? decodeHTML(ogDescription) : null,
+				ogImage,
+				posts,
+				postCount: posts.length,
+				userProfile: {
+					username,
+					displayName: displayName || null,
+					bio: (flightProfile && flightProfile.bio) || null,
+					subscriberCount: flightProfile && typeof flightProfile.subscriberCount === "number" ? flightProfile.subscriberCount : null,
+					subscriberCountText: subscriberCountText || null,
+					avatar,
+					verified: badge !== null,
+				},
 			},
 		};
 	} catch (e) {
@@ -17685,6 +17875,216 @@ export const SnapchatProfile = async function SnapchatProfile(query: string) {
 	}
 };
 
+export const SnapchatSearch = async function SnapchatSearch(query: string) {
+	if (!query) return null;
+	try {
+		const req = await fetch(`https://www.snapchat.com/explore/${encodeURIComponent(query)}`, {
+			headers: commonHeaders,
+		});
+
+		if (req.status === 403) {
+			return { error: "IP Blocked" };
+		}
+
+		const html: any = await req.text();
+		if (typeof html !== "string" || !html) return { data: null };
+		const flight = extractSnapFlightText(html);
+
+		const flightTiles: Record<string, any> = {};
+		const flightPlayers: Record<string, any> = {};
+		{
+			let idx = -1;
+			let guard = 0;
+			while ((idx = flight.indexOf('"viewCount":', idx + 1)) >= 0 && guard++ < 400) {
+				const obj = extractSnapJsonObjectAt(flight, idx);
+				if (!obj || typeof obj.viewCount !== "number") continue;
+				if (typeof obj.href === "string" && obj.href.includes("/spotlight/")) {
+					const segs = obj.href.split("/");
+					flightTiles[segs[segs.length - 1]] = obj;
+				} else if (typeof obj.videoUrl === "string") {
+					const key = String(obj.rawSnapId || obj.id || "");
+					if (key) flightPlayers[key] = obj;
+				}
+			}
+		}
+
+		const profiles: any[] = [];
+		{
+			const re = /<a\b([^>]*data-testid="explore-profile-card"[^>]*)>([\s\S]*?)<\/a>/g;
+			let m: RegExpExecArray | null;
+			while ((m = re.exec(html))) {
+				const attrs = m[1];
+				const inner = m[2];
+				const href = attrs.match(/href="([^"]+)"/)?.[1] || null;
+				const resultId = attrs.match(/data-explore-result-id="([^"]+)"/)?.[1] || null;
+				const avatar = inner.match(/<img[^>]*src="([^"]+)"[^>]*>/)?.[1] || null;
+				const name = inner.match(/__name">([^<]+)</)?.[1] || null;
+				const verified = inner.includes("__badge");
+				const sub = inner.match(/__subtitle"><span>([^<]*)<\/span><span[^>]*><b>([^<]*)<\/b>\s*Followers/);
+				profiles.push({
+					handle: href && href.startsWith("/@") ? href.slice(2) : href ? decodeHTML(href) : null,
+					url: href ? (href.startsWith("http") ? href : "https://www.snapchat.com" + href) : null,
+					displayName: name ? decodeHTML(name) : null,
+					subtitleHandle: sub ? decodeHTML(sub[1]) : null,
+					followersText: sub ? decodeHTML(sub[2]) + " Followers" : null,
+					avatar,
+					verified,
+					resultId,
+				});
+			}
+		}
+
+		const spotlight: any[] = [];
+		{
+			const re = /<article\b([^>]*data-testid="spotlight-tile"[^>]*)>([\s\S]*?)<\/article>/g;
+			let m: RegExpExecArray | null;
+			while ((m = re.exec(html))) {
+				const attrs = m[1];
+				const inner = m[2];
+				const tileId = attrs.match(/data-tile-id="([^"]+)"/)?.[1] || null;
+				const linkTag = inner.match(/<a\b[^>]*>/)?.[0] || "";
+				const href = linkTag.match(/href="([^"]+)"/)?.[1] || null;
+				const label = linkTag.match(/aria-label="([^"]*)"/)?.[1] || null;
+				const thumb = inner.match(/<img[^>]*src="([^"]+)"[^>]*>/)?.[1] || null;
+				const stats: Record<string, string> = {};
+				const sre = /data-stat="([a-z]+)"[^>]*aria-label="([^"]+)"/g;
+				let sm: RegExpExecArray | null;
+				while ((sm = sre.exec(inner))) stats[sm[1]] = decodeHTML(sm[2]);
+				const ft = (tileId && flightTiles[tileId]) || null;
+				const segs = (href || "").split("/");
+				const sid = segs.length ? segs[segs.length - 1] : tileId;
+				const pl = (sid && flightPlayers[sid]) || null;
+				spotlight.push({
+					id: tileId,
+					title: label ? decodeHTML(label) : ft && ft.title ? decodeHTML(String(ft.title)) : null,
+					description: ft && ft.description ? decodeHTML(String(ft.description)) : null,
+					creatorName: (ft && ft.creatorName) || null,
+					url: href ? (href.startsWith("http") ? href : "https://www.snapchat.com" + href) : null,
+					thumbnailUrl: thumb || (ft && ft.thumbnailUrl) || null,
+					previewUrl: (ft && ft.videoPreviewUrl) || null,
+					posterUrl: (pl && pl.posterUrl) || null,
+					videoUrl: (pl && pl.videoUrl) || null,
+					transcriptUrl: (pl && pl.transcriptUrl) || null,
+					viewCount: (ft && ft.viewCount) ?? null,
+					likeCount: (ft && ft.likeCount) ?? null,
+					commentCount: (ft && ft.commentCount) ?? null,
+					shareCount: (ft && ft.shareCount) ?? null,
+					statsText: stats,
+					keywords: ft && Array.isArray(ft.keywords) ? ft.keywords : [],
+				});
+			}
+		}
+
+		const lenses: any[] = [];
+		{
+			const re = /<a\b([^>]*data-testid="explore-lens-card"[^>]*)>([\s\S]*?)<\/a>/g;
+			let m: RegExpExecArray | null;
+			while ((m = re.exec(html))) {
+				const attrs = m[1];
+				const inner = m[2];
+				const href = attrs.match(/href="([^"]+)"/)?.[1] || null;
+				const resultId = attrs.match(/data-explore-result-id="([^"]+)"/)?.[1] || null;
+				const imgs = [...inner.matchAll(/<img[^>]*src="([^"]+)"[^>]*alt="([^"]*)"[^>]*>/g)].map((x) => ({ src: x[1], alt: x[2] }));
+				const portrait = imgs[0] || null;
+				const icon = inner.match(/__lensIcon"[^>]*src="([^"]+)"/)?.[1] || imgs[1]?.src || null;
+				const name = inner.match(/__lensName">([^<]+)</)?.[1] || null;
+				const creator = inner.match(/__creator">([^<]+)</)?.[1] || null;
+				lenses.push({
+					name: name ? decodeHTML(name) : portrait && portrait.alt ? decodeHTML(portrait.alt.split(" by ")[0]) : null,
+					creator: creator ? decodeHTML(creator) : null,
+					url: href ? decodeHTML(href) : null,
+					thumbnailUrl: portrait?.src || null,
+					iconUrl: icon || null,
+					resultId,
+				});
+			}
+		}
+
+		const topics: any[] = [];
+		{
+			const re = /<a\b[^>]*data-explore-topic="([^"]+)"[^>]*href="([^"]+)"[^>]*>([^<]*)<\/a>/g;
+			let m: RegExpExecArray | null;
+			while ((m = re.exec(html))) {
+				topics.push({
+					topic: decodeHTML(m[1]),
+					label: decodeHTML(m[3] || m[1]),
+					url: m[2].startsWith("http") ? m[2] : "https://www.snapchat.com" + m[2],
+				});
+			}
+		}
+
+		const episodes: any[] = [];
+		{
+			const re = /<article\b([^>]*episodeCard[^>]*)>([\s\S]*?)<\/article>/g;
+			let m: RegExpExecArray | null;
+			while ((m = re.exec(html))) {
+				const attrs = m[1];
+				const inner = m[2];
+				const resultId = attrs.match(/data-explore-result-id="([^"]+)"/)?.[1] || null;
+				const mediaTag = inner.match(/<a\b[^>]*episodeMedia[^>]*>[\s\S]*?<img\b([^>]*)>/) || inner.match(/<img\b([^>]*)>/) || null;
+				const mediaHref = inner.match(/<a\b[^>]*episodeMedia[^>]*href="([^"]+)"/)?.[1] || inner.match(/<a\b[^>]*href="([^"]+)"[^>]*>\s*<img/)?.[1] || null;
+				const imgAttrs = mediaTag ? mediaTag[1] : "";
+				const thumb = imgAttrs.match(/src="([^"]+)"/)?.[1] || null;
+				const alt = imgAttrs.match(/alt="([^"]*)"/)?.[1] || null;
+				const pubBlock = inner.match(/__publisher"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/) || null;
+				const pubName = pubBlock ? pubBlock[2].replace(/<[^>]+>/g, "").trim() : null;
+				const titleBlock = inner.match(/__episodeTitle"[^>]*>([\s\S]*?)<\/p>/)?.[1] || "";
+				const time = titleBlock.match(/dateTime="([^"]+)"/)?.[1] || null;
+				const timeAgo =
+					titleBlock
+						.replace(/<[^>]+>/g, " ")
+						.replace(/\s+/g, " ")
+						.trim() || null;
+				episodes.push({
+					title: alt ? decodeHTML(alt) : null,
+					url: mediaHref ? (mediaHref.startsWith("http") ? mediaHref : "https://www.snapchat.com" + mediaHref) : null,
+					thumbnailUrl: thumb || null,
+					publisherName: pubName ? decodeHTML(pubName) : null,
+					publisherUrl: pubBlock ? (pubBlock[1].startsWith("http") ? pubBlock[1] : "https://www.snapchat.com" + pubBlock[1]) : null,
+					publishedAt: time,
+					timeAgo,
+					resultId,
+				});
+			}
+		}
+
+		const order: string[] = [];
+		const firstIdx: Record<string, number> = {};
+		const mark = (kind: string, needle: string) => {
+			const i = html.indexOf(needle);
+			if (i >= 0) firstIdx[kind] = i;
+		};
+		mark("profiles", 'data-testid="explore-profile-card"');
+		mark("spotlight", 'data-testid="spotlight-tile"');
+		mark("lenses", 'data-testid="explore-lens-card"');
+		mark("topics", "explore-topics");
+		mark("episodes", "explore-preview-episodes");
+		for (const k of Object.keys(firstIdx).sort((a, b) => firstIdx[a] - firstIdx[b])) order.push(k);
+
+		if (!profiles.length && !spotlight.length && !lenses.length && !topics.length && !episodes.length) return { data: null };
+		return {
+			data: {
+				query,
+				sections: order,
+				profiles,
+				spotlight,
+				lenses,
+				topics,
+				episodes,
+				counts: {
+					profiles: profiles.length,
+					spotlight: spotlight.length,
+					lenses: lenses.length,
+					topics: topics.length,
+					episodes: episodes.length,
+				},
+			},
+		};
+	} catch (e) {
+		console.error(e);
+		return null;
+	}
+};
 export const GoogleGemma = async function GoogleGemma(query: string) {
 	if (!query) return null;
 

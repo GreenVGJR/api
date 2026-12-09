@@ -953,7 +953,7 @@ function isVerifying() {
 }
 
 function isBusy() {
-  return isLoading || isCoolingDown || turnstileRendered || !!document.getElementById("turnstileWidget") || isVerifying();
+  return isLoading || isCoolingDown || turnstileRendered || !!document.getElementById("turnstileWidget") || isVerifying() || (statusText && statusText.textContent === "Connecting");
 }
 
 document.addEventListener("click", (event) => {
@@ -1083,6 +1083,12 @@ function setSendButtonLabel(text) {
 }
 
 function restoreSendButtonState() {
+  if (!hasLoadedEndpoints()) {
+    sendBtn.disabled = true;
+    sendBtn.classList.add("opacity-50", "cursor-not-allowed");
+    sendBtn.classList.remove("opacity-70");
+    return;
+  }
   sendBtn.classList.remove("opacity-50", "cursor-not-allowed", "opacity-70");
   sendBtn.disabled = false;
   sendBtn.style.filter = "";
@@ -2348,9 +2354,6 @@ async function refreshEndpointsFromJson(forceFresh = false) {
 
         const freshEndpoints = normalizeEndpointPayload(statsPayload);
         if (freshEndpoints) {
-          restoreSendButtonState();
-        }
-        if (freshEndpoints) {
           const previousPath = loadPlaygroundState()?.path || currentEndpoint?.path;
           endpoints = freshEndpoints;
           const categoryList = endpoints[currentCategory] || [];
@@ -2366,6 +2369,7 @@ async function refreshEndpointsFromJson(forceFresh = false) {
 
           renderEndpoints(!endpointsLoadedOnce);
           endpointsLoadedOnce = true;
+          restoreSendButtonState();
           renderParams();
           if (currentEndpoint) {
             syncUrlToParams();
@@ -2883,6 +2887,7 @@ clearResponseBtn.addEventListener("click", () => {
 
 sendBtn.addEventListener("click", () => {
   if (isBusy()) return;
+  if (!hasLoadedEndpoints()) return;
   if (pageFromPath(window.location.pathname) !== "playground") return;
   if (!hasConnection()) {
     updateConnectionUI();

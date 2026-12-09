@@ -740,6 +740,66 @@ const parseLooseJsValue = (input: string): any => {
 	return value;
 };
 
+// Shared Next.js Flight (RSC) parsing for profile pages that ship data in
+// self.__next_f.push([1, "..."]) chunks. extractFlightPushContents isolates
+// each decoded push payload in order; flightJsonRows additionally parses
+// "key:{...}" lines into objects, skipping malformed rows.
+const extractFlightPushContents = (html: string): string[] => {
+	const contents: string[] = [];
+	const re = /self\.__next_f\.push\(\[1,("(?:[^"\\]|\\.)*")\]\)/g;
+	for (const m of html.matchAll(re)) {
+		try {
+			contents.push(JSON.parse(m[1]));
+		} catch {}
+	}
+	return contents;
+};
+const flightJsonRows = function* (html: string, keep?: (line: string, json: string) => boolean): Generator<any> {
+	for (const content of extractFlightPushContents(html)) {
+		for (const line of content.split("\n")) {
+			if (!line.trim()) continue;
+			const colonIdx = line.indexOf(":");
+			if (colonIdx === -1) continue;
+			const jsonPart = line.substring(colonIdx + 1);
+			if (keep && !keep(line, jsonPart)) continue;
+			try {
+				yield JSON.parse(jsonPart);
+			} catch {}
+		}
+	}
+};
+
+// Walk every object/array node in a parsed Flight value (pre-order).
+const walkFlight = (node: any, visit: (obj: any) => void): void => {
+	if (!node || typeof node !== "object") return;
+	visit(node);
+	if (Array.isArray(node)) {
+		node.forEach((item: any) => walkFlight(item, visit));
+	} else {
+		Object.values(node).forEach((value: any) => walkFlight(value, visit));
+	}
+};
+const findFlightObject = (node: any, predicate: (obj: any) => boolean): any => {
+	if (!node || typeof node !== "object") return null;
+	if (predicate(node)) return node;
+
+	if (Array.isArray(node)) {
+		for (const item of node) {
+			const result = findFlightObject(item, predicate);
+			if (result) return result;
+		}
+	} else {
+		for (const key in node) {
+			const result = findFlightObject(node[key], predicate);
+			if (result) return result;
+		}
+	}
+	return null;
+};
+// Extract the text after an embedded-<script> marker, up to the first </script>.
+const extractScriptTextAfter = (html: string, marker: string): string | undefined => html.split(marker)[1]?.split("</script>")[0];
+const parseScriptJsonAfter = (html: string, marker: string): any => JSON.parse(extractScriptTextAfter(html, marker) as string);
+
 // Guns.lol profile payload signature inside Next.js Flight rows.
 const isGunsProfileData = (data: any): boolean => {
 	return !!data && typeof data === "object" && !Array.isArray(data) && !!data.config && typeof data.config === "object" && (typeof data.username === "string" || typeof data._id === "string" || typeof data.account_created === "number");
@@ -1592,7 +1652,7 @@ export const SCMusic = async function SCMusic(que: string, refresh_auth?: boolea
 		let testpes: any = {};
 		try {
 			const per2Text = await per2.text();
-			testpes = JSON.parse(per2Text.split('type="application/json">')[1].split("</script>")[0]);
+			testpes = parseScriptJsonAfter(per2Text, 'type="application/json">');
 		} catch {}
 		const entities = testpes?.props?.pageProps?.initialStoreState?.entities || {};
 		const trackData = Object.values(entities?.tracks || {})
@@ -2004,9 +2064,8 @@ export const ShazamLyrics = async function ShazamLyrics(que: string, refresh_aut
 				const html = await responseText(shazamRes);
 
 				try {
-					const ldJsonMatch = html.split('script type="application/ld+json">');
-					if (ldJsonMatch.length > 1) {
-						const ldJsonStr = ldJsonMatch[1].split("</script>")[0];
+					const ldJsonStr = extractScriptTextAfter(html, 'script type="application/ld+json">');
+					if (ldJsonStr !== undefined) {
 						const ldJson = JSON.parse(ldJsonStr);
 
 						try {
@@ -2140,34 +2199,24 @@ export const ShazamLyrics = async function ShazamLyrics(que: string, refresh_aut
 
 				if (!lyrics) {
 					try {
-						const lyricParts = html.split("LyricsContent_");
-						if (lyricParts.length > 1) {
-							const lyricLines: string[] = [];
-							for (let i = 1; i < lyricParts.length; i++) {
-								const part = lyricParts[i];
-								if (/^(?:sectionTitle|lyricLine)/.test(part)) {
-									const text = part
-										.split('">')[1]
-										?.split("</div>")[0]
-										?.replace(/<[^>]*>/g, "");
-									if (text) {
-										lyricLines.push(text);
-									}
-								}
+						const lyricLines: string[] = [];
+						for (const m of html.matchAll(/LyricsContent_((?:sectionTitle|lyricLine)[\s\S]*?)(?=LyricsContent_|(?![\s\S]))/g)) {
+							const text = m[1].match(/">([\s\S]*?)(?:<\/div>|(?![\s\S]))/)?.[1]?.replace(/<[^>]*>/g, "");
+							if (text) {
+								lyricLines.push(text);
 							}
+						}
 
-							if (lyricLines.length > 0) {
-								lyrics = decodeHTML(lyricLines.join("\n"));
-							}
+						if (lyricLines.length > 0) {
+							lyrics = decodeHTML(lyricLines.join("\n"));
 						}
 					} catch {}
 				}
 
 				if (!lyrics) {
 					try {
-						const ldJsonMatch = html.split('script type="application/ld+json">');
-						if (ldJsonMatch.length > 1) {
-							const ldJsonStr = ldJsonMatch[1].split("</script>")[0];
+						const ldJsonStr = extractScriptTextAfter(html, 'script type="application/ld+json">');
+						if (ldJsonStr !== undefined) {
 							const ldJson = JSON.parse(ldJsonStr);
 							if (ldJson?.recordingOf?.lyrics?.text) {
 								lyrics = ldJson.recordingOf.lyrics.text;
@@ -2318,7 +2367,7 @@ export const TiktokVideo = async function TiktokVideo(url: string) {
 			});
 			finalUrl = response.url;
 			const html = await responseText(response);
-			const scriptContent = JSON.parse(html.split('<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">')[1]?.split("</script>")[0]);
+			const scriptContent = parseScriptJsonAfter(html, '<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">');
 			const findShare = scriptContent.__DEFAULT_SCOPE__["webapp.reflow.global.shareUser"].shareUser;
 			const findQuery = scriptContent.__DEFAULT_SCOPE__["webapp.reflow.global.queryData"].queryData;
 			htmlaweme = scriptContent.__DEFAULT_SCOPE__["webapp.reflow.video.detail"];
@@ -2727,7 +2776,7 @@ export const SPLyrics = async function SPLyrics(que: string, refresh_auth: boole
 		let trackData: any = null;
 
 		if (que.includes("spotify.com/track/")) {
-			trackId = que.split("track/")[1].split("?")[0];
+			trackId = /track\/([^/?#]+)/.exec(que)?.[1] || trackId;
 		} else if (que.match(/^[a-zA-Z0-9]{22}$/)) {
 			trackId = que;
 		} else {
@@ -4736,7 +4785,7 @@ export const infoSoundcloud = async function infoSoundcloud(que: string, refresh
 		let pull2: any = null;
 		try {
 			const res2Text = await res2.text();
-			pull2 = JSON.parse(res2Text.split('type="application/json">')[1].split("</script>")[0]);
+			pull2 = parseScriptJsonAfter(res2Text, 'type="application/json">');
 		} catch {}
 
 		return {
@@ -4837,7 +4886,7 @@ export const infoSpotify = async function infoSpotify(que: string) {
 		});
 
 		const pull2 = await res2.text();
-		const test2 = JSON.parse(pull2.split('type="application/json">')[1].split("</script>")[0]);
+		const test2 = parseScriptJsonAfter(pull2, 'type="application/json">');
 		return { data: test2?.props?.pageProps?.state?.data?.entity || null };
 	} catch {
 		return null;
@@ -7290,7 +7339,7 @@ export const infoTwitterUser = async function infoTwitterUser(que: string, refre
 			try {
 				const body2 = await pul2.text();
 				if (body2 && body2.includes('type="application/json">')) {
-					res2 = JSON.parse(body2.split('type="application/json">')[1].split("</script>")[0]);
+					res2 = parseScriptJsonAfter(body2, 'type="application/json">');
 				}
 			} catch (e) {
 				console.error("Twitter Syndication Parse Error:", e);
@@ -9005,7 +9054,7 @@ const tiktokFetchItemStruct = async function tiktokFetchItemStruct(url: string, 
 					},
 				});
 				const html = await responseText(response);
-				scriptContent = html.split('<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">')[1]?.split("</script>")[0];
+				scriptContent = extractScriptTextAfter(html, '<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">');
 				if (scriptContent) break;
 				if (!wafRetried) {
 					const testIfNeedSolve = await solveTiktokWAF(html);
@@ -10094,7 +10143,7 @@ export const infoThreadUser = async function infoThreadUser(que: string) {
 				for (const part of sjsParts) {
 					if (part.includes("RelayPrefetchedStreamCache")) {
 						try {
-							const jsonStr = part.split("</script>")[0];
+							const jsonStr = part.match(/^[\s\S]*?(?=<\/script>)/)?.[0] ?? part;
 							const parsed = JSON.parse(jsonStr);
 
 							const reqs = parsed?.require || [];
@@ -10743,58 +10792,23 @@ export async function PatreonProfile(query: string): Promise<any> {
 		}
 
 		const html = await res.text();
-		const chunks = html.split("self.__next_f.push(");
-		chunks.shift();
-
 		let campaignData: any = null;
 		let userData: any = null;
 		let mediaData: any[] = [];
 
-		for (const chunk of chunks) {
+		for (const row of flightJsonRows(html)) {
 			try {
-				const endIdx = chunk.lastIndexOf(")</script>");
-				if (endIdx === -1) continue;
-
-				const pushArg = chunk.substring(0, endIdx);
-				const parsed = JSON.parse(pushArg);
-
-				if (!Array.isArray(parsed) || parsed[0] !== 1 || typeof parsed[1] !== "string") continue;
-
-				const content = parsed[1];
-				const lines = content.split("\n").filter((l: string) => l.trim());
-
-				for (const line of lines) {
-					const colonIdx = line.indexOf(":");
-					if (colonIdx === -1) continue;
-
-					const jsonPart = line.substring(colonIdx + 1);
-
-					try {
-						const innerParsed = JSON.parse(jsonPart);
-
-						const traverse = (obj: any) => {
-							if (!obj || typeof obj !== "object") return;
-
-							if (obj.campaign && obj.campaign.data) {
-								campaignData = obj.campaign.data;
-							}
-							if (obj.included && Array.isArray(obj.included)) {
-								obj.included.forEach((inc: any) => {
-									if (inc.type === "user") userData = inc;
-									if (inc.type === "media") mediaData.push(inc);
-								});
-							}
-
-							if (Array.isArray(obj)) {
-								obj.forEach(traverse);
-							} else {
-								Object.values(obj).forEach(traverse);
-							}
-						};
-
-						traverse(innerParsed);
-					} catch {}
-				}
+				walkFlight(row, (node: any) => {
+					if (node.campaign && node.campaign.data) {
+						campaignData = node.campaign.data;
+					}
+					if (node.included && Array.isArray(node.included)) {
+						node.included.forEach((inc: any) => {
+							if (inc.type === "user") userData = inc;
+							if (inc.type === "media") mediaData.push(inc);
+						});
+					}
+				});
 			} catch {}
 		}
 
@@ -11037,38 +11051,11 @@ export async function GunsProfile(query: string): Promise<any> {
 					return { data: null };
 				}
 
-				// Split on self.__next_f.push( to get all RSC chunks
-				const chunks = html.split("self.__next_f.push(");
-				chunks.shift(); // Remove the part before the first push
-
 				dataResults = [];
 
-				for (const chunk of chunks) {
+				for (const row of flightJsonRows(html, (line) => line.includes('"data"'))) {
 					try {
-						// Each chunk looks like: [1,"ID:content\n"])</script>
-
-						const endIdx = chunk.lastIndexOf(")</script>");
-						if (endIdx === -1) continue;
-
-						const pushArg = chunk.substring(0, endIdx);
-						const parsed = JSON.parse(pushArg);
-
-						if (!Array.isArray(parsed) || parsed[0] !== 1 || typeof parsed[1] !== "string") continue;
-
-						const content = parsed[1];
-
-						const lines = content.split("\n").filter((l: string) => l.trim());
-
-						for (const line of lines) {
-							if (!line.includes('"data"')) continue;
-							const colonIdx = line.indexOf(":");
-							if (colonIdx === -1) continue;
-
-							try {
-								const row = JSON.parse(line.substring(colonIdx + 1));
-								collectGunsFlightData(row, dataResults);
-							} catch {}
-						}
+						collectGunsFlightData(row, dataResults);
 					} catch {}
 				}
 
@@ -11221,58 +11208,12 @@ export async function RageProfile(query: string): Promise<any> {
 		}
 
 		// Legacy Next.js Flight fallback.
-		const chunks = html.split("self.__next_f.push(");
-		chunks.shift();
-
 		const dataResults: any[] = [];
 
-		for (const chunk of chunks) {
+		for (const row of flightJsonRows(html, (_line, json) => json.includes('"user"') && json.includes('"customization"'))) {
 			try {
-				const endIdx = chunk.lastIndexOf(")</script>");
-				if (endIdx === -1) continue;
-
-				const pushArg = chunk.substring(0, endIdx);
-				const parsed = JSON.parse(pushArg);
-
-				if (!Array.isArray(parsed) || parsed[0] !== 1 || typeof parsed[1] !== "string") continue;
-
-				const content = parsed[1];
-				const lines = content.split("\n").filter((l: string) => l.trim());
-
-				for (const line of lines) {
-					const colonIdx = line.indexOf(":");
-					if (colonIdx === -1) continue;
-
-					const jsonPart = line.substring(colonIdx + 1);
-					if (!jsonPart.includes('"user"') || !jsonPart.includes('"customization"')) continue;
-
-					try {
-						const innerParsed = JSON.parse(jsonPart);
-
-						const findProfile = (obj: any): any => {
-							if (!obj || typeof obj !== "object") return null;
-							if (obj.user && obj.customization) return obj;
-
-							if (Array.isArray(obj)) {
-								for (const item of obj) {
-									const result = findProfile(item);
-									if (result) return result;
-								}
-							} else {
-								for (const key in obj) {
-									const result = findProfile(obj[key]);
-									if (result) return result;
-								}
-							}
-							return null;
-						};
-
-						const profile = findProfile(innerParsed);
-						if (profile) {
-							dataResults.push(profile);
-						}
-					} catch {}
-				}
+				const profile = findFlightObject(row, (obj: any) => obj.user && obj.customization);
+				if (profile) dataResults.push(profile);
 			} catch {}
 		}
 
@@ -11318,9 +11259,6 @@ export async function HauntProfile(query: string): Promise<any> {
 			return { data: null };
 		}
 
-		const chunks = html.split("self.__next_f.push(");
-		chunks.shift();
-
 		const rscEntries: Record<string, any> = {};
 		let pendingText: {
 			key: string;
@@ -11339,25 +11277,6 @@ export async function HauntProfile(query: string): Promise<any> {
 				} catch {}
 			}
 			return value;
-		};
-
-		const findProfile = (obj: any): any => {
-			if (!obj || typeof obj !== "object") return null;
-			// `links` moved to its own RSC entry; match on user + profile fields.
-			if (obj.user && typeof obj.user === "object" && obj.user.id && (obj.links || obj.effects || obj.nameBadge !== undefined || obj.color)) return obj;
-
-			if (Array.isArray(obj)) {
-				for (const item of obj) {
-					const result = findProfile(item);
-					if (result) return result;
-				}
-			} else {
-				for (const key in obj) {
-					const result = findProfile(obj[key]);
-					if (result) return result;
-				}
-			}
-			return null;
 		};
 
 		const takeUtf8Prefix = (text: string, maxBytes: number) => {
@@ -11421,22 +11340,14 @@ export async function HauntProfile(query: string): Promise<any> {
 			}
 		};
 
-		for (const chunk of chunks) {
+		for (const content of extractFlightPushContents(html)) {
 			try {
-				const endIdx = chunk.lastIndexOf(")</script>");
-				if (endIdx === -1) continue;
-
-				const pushArg = chunk.substring(0, endIdx);
-				const parsed = JSON.parse(pushArg);
-
-				if (!Array.isArray(parsed) || parsed[0] !== 1 || typeof parsed[1] !== "string") continue;
-
-				processRscContent(parsed[1]);
+				processRscContent(content);
 			} catch {}
 		}
 
 		const dataResults = Object.values(rscEntries)
-			.map((entry) => findProfile(entry))
+			.map((entry) => findFlightObject(entry, (obj: any) => obj.user && typeof obj.user === "object" && obj.user.id && (obj.links || obj.effects || obj.nameBadge !== undefined || obj.color)))
 			.filter(Boolean);
 
 		if (dataResults.length === 0) {
@@ -17649,18 +17560,369 @@ export const Pixabay = async function Pixabay(query: string) {
 	}
 };
 
-const extractSnapFlightText = (page: string): string => {
-	let out = "";
-	const re = /self\.__next_f\.push\(\[1,("(?:[^"\\]|\\.)*")\]\)/g;
-	let m: RegExpExecArray | null;
-	let guard = 0;
-	while ((m = re.exec(page)) && guard++ < 500) {
+export const LastfmProfile = async function LastfmProfile(query: string) {
+	if (!query) return null;
+
+	const headers = {
+		"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+		Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+		"Accept-Language": "en-US,en;q=0.9",
+		"sec-ch-ua": '"Google Chrome";v="131", "Chromium";v="131", "Not_A Brand";v="24"',
+		"sec-ch-ua-mobile": "?0",
+		"sec-ch-ua-platform": '"Windows"',
+		"Sec-Fetch-Dest": "document",
+		"Sec-Fetch-Mode": "navigate",
+		"Sec-Fetch-Site": "none",
+		"Sec-Fetch-User": "?1",
+		"Upgrade-Insecure-Requests": "1",
+	};
+	const parseNum = (v: any): number | null => {
+		const n = parseInt(String(v ?? "").replace(/,/g, ""), 10);
+		return Number.isFinite(n) ? n : null;
+	};
+	const stripTags = (s: string): string =>
+		decodeHTML(
+			s
+				.replace(/<script[\s\S]*?<\/script>/gi, " ")
+				.replace(/<style[\s\S]*?<\/style>/gi, " ")
+				.replace(/<[^>]+>/g, " ")
+				.replace(/&nbsp;/g, " ")
+				.replace(/\s+/g, " ")
+				.trim(),
+		);
+	const absUrl = (p: string) => {
+		const d = decodeHTML(p);
+		return d.startsWith("http") ? d : "https://www.last.fm" + d;
+	};
+	const sizedImage = (u: string | null) => (u ? decodeHTML(u).replace(/\/i\/u\/[^/]+\//, "/i/u/avatar0s/") : u);
+	const fetchText = async (url: string): Promise<{ status: number; text: string }> => {
+		let last = { status: 0, text: "" };
+		for (let attempt = 0; attempt < 3; attempt++) {
+			const session = new HttpcloakSession({
+				preset: HttpcloakPreset.CHROME_LATEST_WINDOWS,
+				httpVersion: "h2",
+				timeout: 30,
+			});
+			const res: any = await session.get(url, { headers });
+			let text = "";
+			try {
+				text = await res.text();
+			} catch {
+				const b = res?.body ?? res?.data ?? "";
+				text = Buffer.isBuffer(b) ? b.toString("utf8") : b instanceof Uint8Array ? new TextDecoder().decode(b) : String(b);
+			}
+			last = { status: res?.statusCode ?? res?.status ?? 0, text };
+			if (last.status === 200 && !text.includes("Client Challenge") && !text.includes("Temporarily unavailable")) break;
+			if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 1500 * (attempt + 1)));
+		}
+		return last;
+	};
+	const apiFallback = async (artist: string): Promise<any> => {
+		const key = process.env.LASTFM_API_KEY || process.env.LASTFM_KEY;
+		if (!key) return null;
 		try {
-			out += JSON.parse(m[1]);
-		} catch {}
+			const api = async (method: string, extra: string) => {
+				const url = `https://ws.audioscrobbler.com/2.0/?method=${method}&artist=${encodeURIComponent(artist)}&api_key=${key}&format=json${extra}`;
+				for (let attempt = 0; attempt < 4; attempt++) {
+					const r = await fetch(url);
+					if (r.status === 429 && attempt < 3) {
+						const retryAfter = parseInt(r.headers.get("retry-after") || "", 10);
+						const waitMs = Number.isFinite(retryAfter) ? retryAfter * 1000 : Math.min(8000, 1000 * 2 ** attempt);
+						await new Promise((resolve) => setTimeout(resolve, waitMs));
+						continue;
+					}
+					return r.ok ? await r.json() : null;
+				}
+				return null;
+			};
+			const [info, topTracksRes, topAlbumsRes, searchRes] = await Promise.all([api("artist.getinfo", ""), api("artist.gettoptracks", "&limit=10"), api("artist.gettopalbums", "&limit=10"), api("artist.search", "&limit=10")]);
+			const a = info?.artist;
+			if (!a) return null;
+			const bioRaw = a?.bio?.content || a?.bio?.summary || "";
+			const bioLinks: any[] = [];
+			{
+				const seenLinks = new Set<string>();
+				for (const lm of String(bioRaw || "").matchAll(/<a\s[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)) {
+					const linkText = stripTags(lm[2]).trim();
+					if (!linkText || /^(read more|view wiki)$/i.test(linkText) || lm[1].includes("+wiki") || seenLinks.has(lm[1])) continue;
+					seenLinks.add(lm[1]);
+					bioLinks.push({ text: linkText, url: absUrl(lm[1]) });
+				}
+			}
+			const searchedArtists = (Array.isArray(searchRes?.results?.artistmatches?.artist) ? searchRes.results.artistmatches.artist : []).map((s: any) => ({
+				name: s.name || null,
+				url: s.url || null,
+				listeners: parseNum(s.listeners),
+				image: sizedImage((Array.isArray(s.image) && (s.image[s.image.length - 1]?.["#text"] || null)) || null),
+			}));
+			return {
+				source: "api",
+				data: {
+					artists: searchedArtists,
+					profile: {
+						name: a.name || artist,
+						url: a.url || null,
+						image: sizedImage((Array.isArray(a.image) && (a.image[a.image.length - 1]?.["#text"] || null)) || null),
+						listeners: parseNum(a?.stats?.listeners),
+						scrobbles: parseNum(a?.stats?.playcount),
+						metadata: {},
+						latestRelease: null,
+						photos: [],
+						topTracks: (Array.isArray(topTracksRes?.toptracks?.track) ? topTracksRes.toptracks.track : []).map((t: any, i: number) => ({
+							rank: i + 1,
+							name: t.name || null,
+							url: t.url || null,
+							playcount: parseNum(t.playcount),
+							listeners: parseNum(t.listeners),
+							image: sizedImage((Array.isArray(t.image) && (t.image[t.image.length - 1]?.["#text"] || null)) || null),
+						})),
+						albums: (Array.isArray(topAlbumsRes?.topalbums?.album) ? topAlbumsRes.topalbums.album : []).map((al: any) => ({
+							name: al.name || null,
+							url: al.url || null,
+							listeners: null,
+							playcount: parseNum(al.playcount),
+							releasedAt: null,
+							trackCount: null,
+							image: sizedImage((Array.isArray(al.image) && (al.image[al.image.length - 1]?.["#text"] || null)) || null),
+						})),
+						similarArtists: (Array.isArray(a?.similar?.artist) ? a.similar.artist : []).map((s: any) => ({
+							name: s.name || null,
+							url: s.url || null,
+							image: sizedImage((Array.isArray(s.image) && (s.image[s.image.length - 1]?.["#text"] || null)) || null),
+						})),
+						tags: (Array.isArray(a?.tags?.tag) ? a.tags.tag : []).map((tg: any) => ({
+							name: tg.name || null,
+							url: tg.url || null,
+						})),
+						bio: bioRaw ? stripTags(String(bioRaw)) : null,
+						bioLinks,
+					},
+				},
+			};
+		} catch {
+			return null;
+		}
+	};
+
+	try {
+		const search = await fetchText(`https://www.last.fm/search/artists?q=${encodeURIComponent(query)}`);
+		const artists: any[] = [];
+		{
+			const seen = new Set<string>();
+			for (const m of search.text.matchAll(/<li\s[^>]*artist-result[\s\S]*?<\/li>/g)) {
+				const card = m[0];
+				const chref = card.match(/<a\s[^>]*href="(\/music\/[^"]+)"/)?.[1] || null;
+				if (!chref || seen.has(chref)) continue;
+				seen.add(chref);
+				const listenersText = card.match(/artist-result-listeners[\s\S]*?>\s*([\d,]+)/)?.[1] || "";
+				artists.push({
+					name: decodeHTML(card.match(/link-block-target[^>]*>([^<]+)</)?.[1] || card.match(/title="([^"]*)"/)?.[1] || "").trim() || null,
+					url: absUrl(chref),
+					listeners: parseNum(listenersText),
+					image: sizedImage(card.match(/<img[^>]*src="([^"]+)"/)?.[1] || null),
+				});
+			}
+		}
+		if (!artists.length) {
+			const listIdx = search.text.indexOf("artist-results");
+			const fh = listIdx >= 0 ? search.text.slice(listIdx).match(/<a\s[^>]*href="(\/music\/[^"]+)"/)?.[1] : null;
+			if (fh) artists.push({ name: null, url: absUrl(fh), listeners: null, image: null });
+		}
+		if (!artists.length) return (await apiFallback(query)) || { data: null };
+		const topHref = artists[0].url.replace("https://www.last.fm", "");
+		const searchName = artists[0].name || null;
+		let profile: any = null;
+		try {
+			const page = await fetchText(`https://www.last.fm${topHref}?_pjax=%23content`);
+			if (page.status !== 200 || page.text.includes("Client Challenge") || page.text.includes("Temporarily unavailable")) {
+				throw new Error("Last.fm artist page blocked");
+			}
+			const html = page.text;
+
+			let listeners: number | null = null;
+			let scrobbles: number | null = null;
+			for (const m of html.matchAll(/header-metadata-tnew-title">\s*([^<]+?)\s*<\/h4>[\s\S]*?<abbr[^>]*title="([^"]+)"/g)) {
+				const label = m[1].trim().toLowerCase();
+				if (label === "listeners") listeners = parseNum(m[2]);
+				else if (label === "scrobbles") scrobbles = parseNum(m[2]);
+			}
+
+			const name = searchName || decodeHTML(html.match(/<meta property="og:title" content="([^"]*)"/)?.[1] || "").trim() || query;
+			const ogImage = html.match(/<meta[^>]*property="og:image"[^>]*content="([^"]*)"/)?.[1] || null;
+			const headerIdx = html.indexOf("artist-header");
+			const headerImg = headerIdx >= 0 ? html.slice(headerIdx, headerIdx + 6000).match(/<img[^>]*src="([^"]*\/i\/u\/[^"]*)"/)?.[1] || null : null;
+			const avatarImg = html.match(/<img[^>]*src="([^"]*\/i\/u\/avatar[^"]*)"/)?.[1] || null;
+			const isDefaultAvatar = (u: string | null) => !!u && u.includes("c6f59c1e5e7240a4c0d427abd71f3dbb");
+			const image = sizedImage([ogImage, headerImg, avatarImg].find((u) => u && !isDefaultAvatar(u)) || null);
+
+			let latestRelease: any = null;
+			{
+				const lr = html.match(/Latest release[\s\S]*?<a\s[^>]*href="(\/music\/[^"]+)"[^>]*>([^<]+)<\/a>[\s\S]*?artist-header-featured-items-item-date[\s\S]*?>\s*([^<]+?)\s*<\/p>/);
+				if (lr) latestRelease = { name: decodeHTML(lr[2].trim()), url: absUrl(lr[1]), releasedAt: decodeHTML(lr[3].trim()) };
+			}
+
+			const topTracks: any[] = [];
+			html
+				.split(/<tr\s[^>]*?chartlist-row/)
+				.slice(1)
+				.forEach((rowSeg, idx) => {
+					const nm = rowSeg.match(/chartlist-name[\s\S]*?<a\s[^>]*href="([^"]+)"[^>]*>([^<]*)</);
+					if (!nm) return;
+					const barText = stripTags(rowSeg.slice(rowSeg.indexOf("chartlist-count-bar")));
+					const lm = barText.match(/(\d[\d,]*)/);
+					topTracks.push({
+						rank: idx + 1,
+						name: decodeHTML(nm[2] || "").trim() || null,
+						url: absUrl(nm[1]),
+						playcount: null,
+						listeners: lm ? parseNum(lm[1]) : null,
+						image: sizedImage(rowSeg.match(/chartlist-image[\s\S]*?<img[^>]*src="([^"]+)"/)?.[1] || null),
+					});
+				});
+
+			const albums: any[] = [];
+			{
+				const secStart = html.indexOf("artist-top-albums--");
+				const sec = secStart >= 0 ? html.slice(secStart, html.indexOf("</ol>", secStart)) : "";
+				for (const m of sec.matchAll(/<li\s[^>]*artist-top-albums-item-wrap[\s\S]*?<\/li>/g)) {
+					const item = m[0];
+					const am = item.match(/<a\s[^>]*href="(\/music\/[^"]+)"[^>]*>([^<]+)<\/a>/);
+					if (!am) continue;
+					const itemText = stripTags(item);
+					const listenersText = itemText.match(/(\d[\d,]*)\s*listeners/)?.[1] || "";
+					const auxMatch = itemText.match(/(\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4})\s*·\s*(\d[\d,]*)\s*track/);
+					const auxParts = auxMatch ? [auxMatch[1], auxMatch[2] + " track"] : [];
+					albums.push({
+						name: decodeHTML(am[2].trim()),
+						url: absUrl(am[1]),
+						listeners: parseNum(listenersText),
+						playcount: null,
+						releasedAt: auxParts[0] || null,
+						trackCount: parseNum((auxParts[1] || "").match(/(\d[\d,]*)/)?.[1]),
+						image: sizedImage(item.match(/<img[^>]*src="([^"]+)"/)?.[1] || null),
+					});
+				}
+			}
+
+			const similarArtists: any[] = [];
+			{
+				const secStart = html.indexOf("artist-similar-artists-sidebar");
+				const sec = secStart >= 0 ? html.slice(secStart, html.indexOf("</ol>", secStart)) : "";
+				for (const m of sec.matchAll(/<li\s[^>]*artist-similar-artists-sidebar-item-wrap[\s\S]*?<\/li>/g)) {
+					const item = m[0];
+					const sm = item.match(/<a\s[^>]*href="(\/music\/[^"]+)"[^>]*>([^<]+)<\/a>/);
+					if (!sm) continue;
+					similarArtists.push({ name: decodeHTML(sm[2].trim()), url: absUrl(sm[1]), image: sizedImage(item.match(/<img[^>]*src="([^"]+)"/)?.[1] || null) });
+				}
+			}
+
+			const tags: any[] = [];
+			{
+				const seen = new Set<string>();
+				for (const m of html.matchAll(/<a\s[^>]*href="(\/tag\/[^"]+)"[^>]*>([^<]+)<\/a>/g)) {
+					if (seen.has(m[1])) continue;
+					seen.add(m[1]);
+					tags.push({ name: decodeHTML(m[2].trim()), url: absUrl(m[1]) });
+				}
+			}
+
+			const bioLinks: any[] = [];
+			let bio: string | null = null;
+			{
+				const wi = html.indexOf("wiki-column");
+				const wi2 = html.indexOf("wiki-content");
+				const rawSlice = wi >= 0 ? html.slice(wi, wi + 30000) : wi2 >= 0 ? html.slice(wi2, wi2 + 20000) : "";
+				if (rawSlice) {
+					const segs = wi >= 0 ? rawSlice.split("wiki-block-inner-2").slice(1) : [rawSlice];
+					let best = "";
+					let bestSeg = "";
+					for (const seg of segs) {
+						let txt = stripTags(seg).replace(/^(\S+\s+)?">\s*/, "");
+						let cut = txt.length;
+						const rmIdx = txt.toLowerCase().indexOf("read more");
+						if (rmIdx > 0) cut = Math.min(cut, rmIdx);
+						for (const mk of ["Top Tracks", "Albums", "Similar To", "Tag this artist", "Upcoming Events", "Join others", "View wiki", "Related Tags", "Add tags", "View all tags"]) {
+							const ci = txt.indexOf(mk);
+							if (ci > 0 && ci < cut) cut = ci;
+						}
+						txt = txt
+							.slice(0, cut)
+							.replace(/…+\s*$/, "")
+							.trim();
+						if (rmIdx > 0) {
+							const lastDot = txt.lastIndexOf(". ");
+							if (lastDot > 80) txt = txt.slice(0, lastDot + 1);
+						}
+						if (txt.length > best.length) {
+							best = txt;
+							bestSeg = seg;
+						}
+					}
+					bio = best || null;
+					const seenLinks = new Set<string>();
+					for (const lm of bestSeg.matchAll(/<a\s[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)) {
+						const linkText = stripTags(lm[2]).trim();
+						if (!linkText || /^(read more|view wiki)$/i.test(linkText) || lm[1].includes("+wiki") || seenLinks.has(lm[1])) continue;
+						seenLinks.add(lm[1]);
+						bioLinks.push({ text: linkText, url: absUrl(lm[1]) });
+					}
+				}
+			}
+
+			const metadata: Record<string, string> = {};
+			{
+				const dl = html.match(/<dl class="catalogue-metadata">([\s\S]*?)<\/dl>/)?.[1] || "";
+				for (const m of dl.matchAll(/<dt[^>]*>([^<]+)<\/dt>\s*<dd[^>]*>([\s\S]*?)<\/dd>/g)) {
+					metadata[decodeHTML(m[1].trim())] = stripTags(m[2]);
+				}
+			}
+			const photos: any[] = [];
+			{
+				const secStart = html.indexOf("sidebar-image-list");
+				const sec = secStart >= 0 ? html.slice(secStart, html.indexOf("</ul>", secStart)) : "";
+				for (const m of sec.matchAll(/<a\s[^>]*href="(\/music\/[^"]+\/\+images\/[^"]+)"[^>]*>[\s\S]*?<img[^>]*src="([^"]+)"/g)) {
+					photos.push({ url: absUrl(m[1]), image: sizedImage(m[2]) });
+					if (photos.length >= 12) break;
+				}
+			}
+
+			if (listeners === null && scrobbles === null && topTracks.length === 0 && albums.length === 0) {
+				throw new Error("Last.fm artist page parse empty");
+			}
+
+			profile = {
+				name,
+				url: absUrl(topHref),
+				image,
+				listeners,
+				scrobbles,
+				metadata,
+				latestRelease,
+				topTracks,
+				albums,
+				similarArtists,
+				tags,
+				photos,
+				bio,
+				bioLinks,
+			};
+		} catch (e) {
+			console.error(e);
+			const fb = await apiFallback(searchName || query);
+			if (fb) {
+				if (!fb.data.artists?.length) fb.data.artists = artists;
+				return fb;
+			}
+			return { source: "web", data: { artists, profile: null } };
+		}
+		return { source: "web", data: { artists, profile } };
+	} catch (e) {
+		console.error(e);
+		return (await apiFallback(query)) || { data: null };
 	}
-	return out;
 };
+
+const extractSnapFlightText = (page: string): string => extractFlightPushContents(page).join("");
 const extractSnapJsonObjectAt = (text: string, keyIdx: number): any | null => {
 	let depth = 0;
 	let start = -1;
@@ -17727,7 +17989,7 @@ export const SnapchatProfile = async function SnapchatProfile(query: string) {
 		const res: any = await req.text();
 		let finalres: any;
 		try {
-			finalres = JSON.parse(res.split('script id="__NEXT_DATA__" type="application/json">')?.[1]?.split("</script>")?.[0]);
+			finalres = parseScriptJsonAfter(res, 'script id="__NEXT_DATA__" type="application/json">');
 		} catch {}
 
 		if (finalres?.props?.pageProps && !finalres.props.pageProps.status) {
@@ -19334,7 +19596,7 @@ export const TiktokInfoUser = async function TiktokInfoUser(query: string, wafRe
 			},
 		});
 		const html = await responseText(response);
-		let scriptContent = html.split('<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">')[1]?.split("</script>")[0];
+		let scriptContent = extractScriptTextAfter(html, '<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">');
 
 		if (!scriptContent && !wafRetried) {
 			const testIfNeedSolve = await solveTiktokWAF(html);

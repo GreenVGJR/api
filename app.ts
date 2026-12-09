@@ -96,6 +96,7 @@ const API_ROUTES = {
 		["/profile/kick?q=", "string"],
 		["/profile/twitch?q=", "string"],
 		["/profile/snapchat?q=", "string"],
+		["/profile/lastfm?q=", "string"],
 		["/profile/twitter?q=", "string"],
 		["/profile/tiktok?q=", "string"],
 		["/profile/instagram?q=", "string"],

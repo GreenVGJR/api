@@ -6,6 +6,7 @@ import zlib from "zlib";
 import config from "../config.json" with { type: "json" };
 import { zzqfSeal, generateChallenge, verifyChallenge, verifyChallengeHash, verifyMcToken, ipToNumber } from "./musicChallenges.ts";
 import { createMusicVsSession, verifyMusicVsToken } from "./musicVsChallenge.ts";
+import { createMusicWasmSession, getMusicWasmMode } from "./musicWasmChallenge.ts";
 import { recordRequestLog } from "./telemetry.js";
 import { radioStreamUrls } from "./radioProxy.js";
 import { discordFetch } from "./request.js";
@@ -182,6 +183,7 @@ export async function createMusicStream(c: any, callback: (log: (msg: string) =>
 				i += len;
 			}
 			const session = createMusicVsSession(String(ipLL), c.req.header("user-agent") || "");
+			if (getMusicWasmMode() !== "off") createMusicWasmSession(session.id, session.sid, String(ipLL), c.req.header("user-agent") || "");
 			const zvPrism = zzqfSeal({ p: "/music/verify", id: session.id, sid: session.sid });
 			const payload = JSON.stringify({
 				_challenge: true,

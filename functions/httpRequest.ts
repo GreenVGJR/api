@@ -1,4 +1,5 @@
 import { Context } from "hono";
+import { getCookie } from "hono/cookie";
 import { Buffer } from "buffer";
 import { stream } from "hono/streaming";
 import zlib from "zlib";
@@ -9,8 +10,9 @@ import { commonHeaders } from "./types/headers.js";
 import { recordRequestLog } from "./telemetry.js";
 import { autoGenBuild, autoGenBuildPara, isLocalRequest, isWafChallengeActive } from "../app.js";
 import { maxLimitRequestsPerSec, buildId } from "../config.json";
-import { verifyVsCookie } from "./vsChallenge.js";
-import { verifyAltchaCookie } from "./altchaChallenge.js";
+import { VS_COOKIE, VS_COOKIE_MAX_AGE, signVsCookie, verifyVsCookie } from "./vsChallenge.js";
+import { ipToNumber } from "./musicChallenges.js";
+import { buildInlineWasmClientScript, createWasmChallengeSession, getWasmChallengeLaunch, verifyWasmProof } from "./musicWasmChallenge.js";
 
 const logResponse = <T extends Response>(c: Context, response: T, statusCode = response.status, pathOverride?: string) => {
 	recordRequestLog(c, statusCode, pathOverride);
@@ -18,10 +20,10 @@ const logResponse = <T extends Response>(c: Context, response: T, statusCode = r
 };
 
 // Opportunistic playground attestation via `x-sf-l` header.
-export const verifySfL = async (c: Context): Promise<boolean | null> => {
+const verifyAttestationHeader = async (c: Context, headerName: string): Promise<boolean | null> => {
 	let raw: string | undefined;
 	try {
-		raw = c.req.header("x-sf-l");
+		raw = c.req.header(headerName);
 	} catch {
 		return null;
 	}
@@ -54,6 +56,13 @@ export const verifySfL = async (c: Context): Promise<boolean | null> => {
 	}
 };
 
+export const verifySfL = async (c: Context): Promise<boolean | null> => verifyAttestationHeader(c, "x-sf-l");
+export const verifyEagleL = async (c: Context): Promise<boolean | null> => verifyAttestationHeader(c, "x-eagle-l");
+export const verifyPlaygroundAttestation = async (c: Context): Promise<boolean> => {
+	const eagle = await verifyEagleL(c);
+	if (eagle !== null) return eagle;
+	return (await verifySfL(c)) !== false;
+};
 // --- Shared Resource Infrastructure -----------------------------------------
 
 const SHARE_DENY_PREFIXES = ["/music", "/tools/db", "/tools/chat", "/tools/discord"];
@@ -133,14 +142,8 @@ export const getFailingImage = async (): Promise<Buffer> => {
 	return _failingImage;
 };
 
-// ALTCHA wait page inlines wallpaper as data URI (no-store, ~1s lifetime, never cached).
-let _altchaWaitPage: string | null = null;
-const getAltchaWaitPage = async (): Promise<string> => {
-	if (_altchaWaitPage) return _altchaWaitPage;
-	const [template, wallpaper] = await Promise.all([readFile(path.join(__dirname, "..", "html", "altchaWait.html"), "utf-8"), readFile(path.join(__dirname, "..", "public", "wf.webp"))]);
-	_altchaWaitPage = template.replace("{{BG}}", wallpaper.toString("base64"));
-	return _altchaWaitPage;
-};
+// WASM wait page: blank document, only the solver scripts run.
+const getWasmWaitPage = async (): Promise<string> => readFile(path.join(__dirname, "..", "html", "wasmWait.html"), "utf-8");
 
 // Returns the "generation failed" image with the error reason in X-Message.
 export const aiImageFailure = async (message: string): Promise<Response> => {
@@ -158,7 +161,7 @@ export const blobDispatch = async (c: Context, body: any, headers?: any, options
 		return logResponse(c, c.text("", 200));
 	}
 
-	if (options?.verifySfL !== false && (await verifySfL(c)) === false) return logResponse(c, c.text("Forbidden", 403));
+	if (options?.verifySfL !== false && !(await verifyPlaygroundAttestation(c))) return logResponse(c, c.text("Forbidden", 403));
 
 	const vsRes = await applyVsChallenge(c);
 	if (vsRes) return vsRes;
@@ -410,7 +413,26 @@ export async function rateLimit(): Promise<void> {
 export const applyVsChallenge = async (c: Context): Promise<Response | null> => {
 	const vsUa = c.req.header("user-agent") ?? "";
 	const vsMozilla = vsUa.startsWith("Mozilla/5.0");
-	if (!isWafChallengeActive(c.req.header("host")) || !vsMozilla || (await verifyVsCookie(c)) || (await verifyAltchaCookie(c))) return null;
+	if (!isWafChallengeActive(c.req.header("host")) || !vsMozilla || (await verifyVsCookie(c))) return null;
+
+	const proofCookie = getCookie(c, "xwp");
+	if (proofCookie) {
+		const parts = proofCookie.split(".");
+		if (parts.length === 6) {
+			const [pid, psid, pproof, pcounter, pagg, pcanvas] = parts;
+			const pip = String(ipToNumber(c.req.header("cf-connecting-ip") || c.req.header("x-real-ip") || "127.0.0.1"));
+			const ok = verifyWasmProof({ id: pid, sid: psid, ua: vsUa, ip: pip, canvas: pcanvas, proof: pproof, counter: pcounter, agg: pagg });
+			if (ok) {
+				try {
+					const xfCookie = await signVsCookie(vsUa);
+					c.header("Set-Cookie", `${VS_COOKIE}=${xfCookie}; Path=/; SameSite=Lax; Max-Age=${VS_COOKIE_MAX_AGE}`);
+				} catch {}
+				c.header("Set-Cookie", "xwp=; Path=/; Max-Age=0", { append: true });
+				return null;
+			}
+		}
+		c.header("Set-Cookie", "xwp=; Path=/; Max-Age=0", { append: true });
+	}
 
 	const vsSite = c.req.header("sec-fetch-site");
 	const vsMode = c.req.header("sec-fetch-mode");
@@ -420,7 +442,14 @@ export const applyVsChallenge = async (c: Context): Promise<Response | null> => 
 
 	if (vsMode === "navigate") {
 		c.header("Cache-Control", "no-store");
-		return c.html(await getAltchaWaitPage(), 403);
+		const epId = crypto.randomBytes(12).toString("base64url");
+		const epSid = crypto.randomBytes(18).toString("base64url");
+		const epIp = String(ipToNumber(c.req.header("cf-connecting-ip") || c.req.header("x-real-ip") || "127.0.0.1"));
+		createWasmChallengeSession(epId, epSid, epIp, vsUa);
+		const launch = getWasmChallengeLaunch(epId, epSid);
+		if (!launch) return c.text("", 412);
+		const page = (await getWasmWaitPage()).replace(/\{\s*\{\s*INLINE_CLIENT\s*;?\s*\}\s*\}/g, () => buildInlineWasmClientScript({ i: epId, s: epSid, p: launch.programB64, n: launch.nonce, ip: launch.ip, m: "enforce", u: "/endpoint-verify/token", a: "reload" }, launch.spec));
+		return c.html(page, 403);
 	}
 	if (vsPartialSet) {
 		c.header("Cache-Control", "no-store");
@@ -436,7 +465,7 @@ export const dispatch = async (c: Context, promiseFactory: any, options?: { shar
 		return c.text("", 403);
 	}
 
-	if ((await verifySfL(c)) === false) return logResponse(c, c.text("Forbidden. Please refresh this page", 403));
+	if (!(await verifyPlaygroundAttestation(c))) return logResponse(c, c.text("Forbidden. Please refresh this page", 403));
 
 	const vsRes = await applyVsChallenge(c);
 	if (vsRes) return vsRes;

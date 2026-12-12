@@ -10,17 +10,10 @@
 		"enabled": true,
 		"restrictLocal": false
 	},
-	"altcha": {
-		"algorithm": "SCRYPT",
-		"cost": 4,
-		"memoryCost": 4,
-		"parallelism": 1,
-		"keyLength": 32,
-		"counterMin": 300,
-		"counterMax": 800,
-		"expiresMs": 600000,
-		"cookie": "altcha",
-		"storeMax": 1000
+	"musicWasmChallenge": {
+		"mode": "enforce",
+		"ttlMs": 10000,
+		"difficulty": 16
 	},
 	"turnstile": {
 		"enabled": true,

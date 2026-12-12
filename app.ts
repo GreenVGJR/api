@@ -15,7 +15,7 @@ import { blobDispatch } from "./functions/httpRequest.js";
 import { commonHeaders } from "./functions/types/headers.js";
 import { BACK_CHALLENGE_COOKIE, getBackChallengeValue, cookieChallengeIsValid } from "./functions/backChallenge.js";
 import { VS_COOKIE, VS_COOKIE_MAX_AGE, signVsCookie } from "./functions/vsChallenge.js";
-import { altchaChallengeHandler } from "./functions/altchaChallenge.js";
+import { ipToNumber } from "./functions/musicChallenges.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -402,7 +402,15 @@ const robots = readText("public/robots.txt");
 const favicon = fs.readFileSync(path.join(__dirname, "public/favicon.ico"));
 const playgroundTemplateSource = readText("html/playground.html");
 const mainJs = readText("html/main.min.js");
-const cfJs = readText("html/cf.js");
+const eagleWasmB64 = (() => {
+	try {
+		return fs.readFileSync(path.join(__dirname, "wasm/challenge-vm.wasm")).toString("base64");
+	} catch {
+		return "";
+	}
+})();
+const eagleSignBootstrap = `window.__eagleSign=(()=>{let inst=null;return async function(key,msg){try{if(!inst){const bin=atob("${eagleWasmB64}");const bytes=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);inst=(await WebAssembly.instantiate(bytes,{})).instance;}const enc=new TextEncoder();const kb=enc.encode(key);const mb=enc.encode(msg);const exp=inst.exports;const kp=exp.alloc(kb.length);new Uint8Array(exp.memory.buffer,kp,kb.length).set(kb);const mp2=exp.alloc(mb.length);new Uint8Array(exp.memory.buffer,mp2,mb.length).set(mb);const op=exp.alloc(64);const w=exp.hsig(kp,kb.length,mp2,mb.length,op,64);if(w!==64)return null;return new TextDecoder().decode(new Uint8Array(exp.memory.buffer,op,64).slice());}catch(e){return null;}}})();`;
+const cfJs = eagleSignBootstrap + "\n" + readText("html/cf.js");
 const backChallengeTemplateSource = readText("html/backChallenge.html");
 const challengeTemplateSource = readText("html/challenge.html");
 const tailwindCss = readText("html/tailwind.generated.css");
@@ -661,7 +669,7 @@ app.use("*", async (c: Context, next: Next) => {
 
 if (BUILD_ID) {
 	const apiPrefixes = ["search", "lyrics", "tools", "info", "music"];
-	const excludedPaths = ["favicon.ico", "robots.txt", "playground", "terms", "privacy", "altcha"];
+	const excludedPaths = ["favicon.ico", "robots.txt", "playground", "terms", "privacy"];
 
 	app.use("*", async (c: Context, next: Next) => {
 		const url = new URL(c.req.url);
@@ -713,42 +721,6 @@ app.use("*", async (c: Context, next: Next) => {
 	c.header("X-Message", "Verifying your browser first before processing");
 	c.status(307);
 	return c.body(new Uint8Array(htmlBuffer));
-});
-
-app.get("/altcha/challenge", altchaChallengeHandler);
-
-let _altchaWidget: string | null = null;
-app.get("/altcha.js", (c: Context) => {
-	try {
-		_altchaWidget ??= readText("node_modules/altcha/dist/main/altcha.min.js") + ';globalThis.$altcha?.algorithms?.set("SCRYPT",()=>new Worker("/altcha/scrypt.js"));';
-		c.header("Content-Type", "text/javascript; charset=utf-8");
-		c.header("Cache-Control", "public, max-age=86400, stale-while-revalidate=86400");
-		return c.body(_altchaWidget);
-	} catch {
-		return c.body(null, 404);
-	}
-});
-
-app.get("/altcha/obfuscation.js", (c: Context) => {
-	try {
-		const plugin = readText("node_modules/altcha/dist/plugins/obfuscation.plugin.min.js");
-		c.header("Content-Type", "text/javascript; charset=utf-8");
-		c.header("Cache-Control", "public, max-age=86400, stale-while-revalidate=86400");
-		return c.body(plugin);
-	} catch {
-		return c.body(null, 404);
-	}
-});
-
-app.get("/altcha/scrypt.js", (c: Context) => {
-	try {
-		const worker = readText("node_modules/altcha/dist/workers/scrypt.js");
-		c.header("Content-Type", "text/javascript; charset=utf-8");
-		c.header("Cache-Control", "public, max-age=86400, stale-while-revalidate=86400");
-		return c.body(worker);
-	} catch {
-		return c.body(null, 404);
-	}
 });
 
 app.get("/favicon.ico", (c: Context) => {

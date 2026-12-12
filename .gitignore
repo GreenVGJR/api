@@ -14,3 +14,4 @@ functions/__pycache__
 .venv
 AGENTS.md
 eng.traineddata
+wasm/challenge-vm/target/

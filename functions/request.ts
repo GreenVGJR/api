@@ -6584,30 +6584,64 @@ export const TiktokMusic = async function TiktokMusic(que: string, limit: number
 
 	try {
 		if (refresh_auth || !tiktokSessionKeys?.device_id) tiktokSessionKeys = await tiktokSessions();
-
-		const pul = await fetch(`https://api-boot.tiktokv.com/aweme/v1/music/search/?WebIdLastTime=${tiktokSessionKeys.deviceIdCreate}&count=${limit}&cursor=0&aid=1988&app_id=${tiktokSessionKeys.app_id}&device_id=${tiktokSessionKeys.device_id}&odinId=${tiktokSessionKeys.odin_id}&region=&referer=&keyword=${encodeURIComponent(que)}`, {
-			headers: {
-				...commonHeaders,
-				"X-Khronos": Math.floor(Date.now() / 1000).toString(),
-				"X-Bogus": "1",
-				Cookie: tiktokSessionKeys?.cookie,
-			},
-		});
-
-		const res = await pul.text();
-		if (res === "") {
+		if (!tiktokSessionKeys?.device_id) return null;
+		const sess = tiktokSessionKeys;
+		const params: Array<[string, string]> = [
+			["WebIdLastTime", String(sess.deviceIdCreate)],
+			["aid", "1988"],
+			["app_language", "en"],
+			["app_name", "tiktok_web"],
+			["browser_language", "en-US"],
+			["browser_name", "Mozilla"],
+			["browser_online", "true"],
+			["browser_platform", "Win32"],
+			["browser_version", TIKTOK_WEB_UA_VERSION],
+			["channel", "tiktok_web"],
+			["cookie_enabled", "true"],
+			["count", String(Math.min(Math.max(limit || 1, 1), 20))],
+			["cursor", "0"],
+			["data_collection_enabled", "false"],
+			["device_id", String(sess.device_id)],
+			["device_platform", "web_pc"],
+			["focus_state", "true"],
+			["from_page", "search"],
+			["history_len", "2"],
+			["is_fullscreen", "false"],
+			["is_page_visible", "true"],
+			["keyword", que],
+			["language", "en"],
+			["odinId", String(sess.odin_id)],
+			["offset", "0"],
+			["os", "windows"],
+			["priority_region", ""],
+			["referer", ""],
+			["region", "US"],
+			["screen_height", "768"],
+			["screen_width", "1366"],
+			["tz_name", "Asia/Jakarta"],
+			["user_is_login", "false"],
+			["web_search_code", TIKTOK_WEB_SEARCH_CODE],
+			["webcast_language", "en"],
+		];
+		if (sess.abVersion) {
+			const at = params.findIndex(([k]) => k === "cookie_enabled");
+			params.splice(at < 0 ? params.length : at, 0, ["client_ab_versions", String(sess.abVersion)]);
+		}
+		const { payload, error } = await tiktokWebApiGet("/api/search/music/full/", params, `https://www.tiktok.com/search/music?q=${encodeURIComponent(que)}`);
+		if (error) return { error };
+		const items = Array.isArray(payload?.data) ? payload.data : [];
+		if (payload?.status_code !== 0 || !items.length) {
+			if (!refresh_auth) return await TiktokMusic(que, limit, true);
+			if (payload?.status_code !== 0) return { error: payload?.status_msg || "Tiktok blocked this request" };
 			return {
-				error: "Akamai asking to verify you're not a bot",
+				_warning: "This endpoint may stop working in future as tiktok keep updating anti-bot protect",
+				data: [null, null],
 			};
 		}
-		let testres;
-		try {
-			testres = JSON.parse(res);
-			if (!testres?.music && !refresh_auth) return await TiktokMusic(que, limit, true);
-		} catch {}
+		const infos = items.map((a: any) => a?.music_info || a).filter(Boolean);
 		return {
 			_warning: "This endpoint may stop working in future as tiktok keep updating anti-bot protect",
-			data: [testres?.music || null, testres?.music_info_list || null],
+			data: [infos[0] || null, infos.length ? infos : null],
 		};
 	} catch {
 		return null;
@@ -6619,36 +6653,68 @@ export const TiktokUser = async function TiktokUser(que: string, limit: number =
 
 	try {
 		if (refresh_auth || !tiktokSessionKeys?.device_id) tiktokSessionKeys = await tiktokSessions();
-
-		const pul = await fetch(`https://api-boot.tiktokv.com/aweme/v1/discover/search/?WebIdLastTime=${tiktokSessionKeys.deviceIdCreate}&keyword=${encodeURIComponent(que)}&cursor=0&count=${limit}&hot_search=0&search_source=discover&aid=1988&app=musically&region=&referer=&app_id=${tiktokSessionKeys.app_id}&device_id=${tiktokSessionKeys.device_id}&odinId=${tiktokSessionKeys.odin_id}&type=1`, {
-			headers: {
-				...commonHeaders,
-				"X-Khronos": String(Math.floor(Date.now() / 1000)),
-				"X-Bogus": "1",
-				Cookie: tiktokSessionKeys?.cookie,
-			},
-		});
-
-		const res = await pul.text();
-		if (res === "") {
+		if (!tiktokSessionKeys?.device_id) return null;
+		const sess = tiktokSessionKeys;
+		const params: Array<[string, string]> = [
+			["WebIdLastTime", String(sess.deviceIdCreate)],
+			["aid", "1340"],
+			["app_language", "en"],
+			["app_name", "tiktok_web"],
+			["browser_language", "en-US"],
+			["browser_name", "Mozilla"],
+			["browser_online", "true"],
+			["browser_platform", "Win32"],
+			["browser_version", TIKTOK_WEB_UA_VERSION],
+			["channel", "tiktok_web"],
+			["cookie_enabled", "true"],
+			["count", String(Math.min(Math.max(limit || 1, 1), 20))],
+			["cursor", "0"],
+			["data_collection_enabled", "false"],
+			["device_id", String(sess.device_id)],
+			["device_platform", "web_pc"],
+			["focus_state", "true"],
+			["from_page", "search"],
+			["history_len", "2"],
+			["is_fullscreen", "false"],
+			["is_page_visible", "true"],
+			["keyword", que],
+			["language", "en"],
+			["odinId", String(sess.odin_id)],
+			["offset", "0"],
+			["os", "windows"],
+			["priority_region", ""],
+			["referer", ""],
+			["region", "US"],
+			["screen_height", "768"],
+			["screen_width", "1366"],
+			["tz_name", "Asia/Jakarta"],
+			["user_is_login", "false"],
+			["web_search_code", TIKTOK_WEB_SEARCH_CODE],
+			["webcast_language", "en"],
+		];
+		if (sess.abVersion) {
+			const at = params.findIndex(([k]) => k === "cookie_enabled");
+			params.splice(at < 0 ? params.length : at, 0, ["client_ab_versions", String(sess.abVersion)]);
+		}
+		const { payload, error } = await tiktokWebApiGet("/api/search/user/full/", params, `https://www.tiktok.com/search/user?q=${encodeURIComponent(que)}`);
+		if (error) return { error };
+		const items = Array.isArray(payload?.user_list) ? payload.user_list : [];
+		if (payload?.status_code !== 0 || !items.length) {
+			if (!refresh_auth) return await TiktokUser(que, limit, true);
+			if (payload?.status_code !== 0) return { error: payload?.status_msg || "Tiktok blocked this request" };
 			return {
-				error: "Akamai asking to verify you're not a bot",
+				_warning: "This endpoint may stop working in future as tiktok keep updating anti-bot protect",
+				data: null,
 			};
 		}
-		let testres;
-		try {
-			testres = JSON.parse(res);
-			if (!testres?.user_list?.[0] && !refresh_auth) return await TiktokUser(que, limit, true);
-		} catch {}
 		return {
 			_warning: "This endpoint may stop working in future as tiktok keep updating anti-bot protect",
-			data: testres?.user_list?.map((a: any) => a.user_info) || null,
+			data: items.slice(0, Math.min(Math.max(limit || 1, 1), 20)).map((a: any) => a.user_info),
 		};
 	} catch {
 		return null;
 	}
 };
-
 // Have TLS Fingerprint, require http2 or above
 export const TiktokFeed = async function TiktokFeed(region_code: string = "") {
 	if (!tiktokSessionKeys?.device_id) tiktokSessionKeys = await tiktokSessions();

@@ -1,8 +1,6 @@
 {
 	"type": "module",
 	"dependencies": {
-		"altcha": "^3.8.0",
-		"altcha-lib": "^2.10.0",
 		"bgutils-js": "^4.0.3",
 		"discord.js": "^14.28.1",
 		"emojibase-data": "^18.0.0",
@@ -23,6 +21,7 @@
 		"start-4": "npm run pm2-check && pm2 delete api 2>/dev/null; pm2 start \"bun --hot --experimental-http2-fetch --tls-max-v1.3 --dns-result-order=ipv4first .\" --name api -i 1 && pm2 save --force",
 		"stop": "npm run pm2-check && pm2 delete api 2>/dev/null && pm2 save --force",
 		"gen": "bun gen-routes.ts",
+		"build-wasm": "bun build-wasm.ts",
 		"css": "bunx @tailwindcss/cli -i html/tailwind.input.css -o html/tailwind.generated.css --minify",
 		"minify-js": "bun build-assets.ts",
 		"assets": "bun run css && bun run minify-js",

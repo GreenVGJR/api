@@ -34,8 +34,10 @@
 - MiMo-V2.6 Flash
 - Muse Spark 1.2 Contributor
 - Muse Spark 1.3 Contributor
+- Muse Ember 1.1
 - Iceman Contributor
 - Beam
+- SubQ Savant 1.4
 - Big Pickle
 - Flint 40B
 - GLM-5.2
@@ -76,23 +78,25 @@
 #### Requirements
 
 > [!WARNING]
-> AVOID using Bun v1.4.3 as it's causing runtime errors (sob)
+> AVOID using Bun v1.4.3 as it's causing runtime errors
 
 - Git - clone the repo and `git pull` updates
 - Bun - install deps, generate routes, run the server
 - Node.js + npm - provides PM2 (`pm2-check` auto-installs it)
-- Python3 - only for browser scraping (`python3` on Linux, `py` on Windows)
+- Rust (rustup + cargo) - Build the WASM challenge VM
+- Python3 + venv - only for browser scraping
 
 ```bash
 # 1. Clone (in empty folder)
-npm run git-clone
-# or
-git clone https://github.com/GreenVGJR/api.git .
+bun run git-clone
 
 # 2. Install deps
 bun install
 
-# 3. Start the server (pm2)
+# 3. Build the wasm challenge VM (needs Rust - see Requirements; may prompt to install the wasm32 target)
+bun run build-wasm
+
+# 4. Start the server (pm2)
 bun run start
 ```
 
@@ -141,5 +145,6 @@ bun run win-lens-install
 ## Thanks to
 
 - Tev, for assisting with api / giving ideas
+- [Aditya](https://github.com/Clyders), contribute for front-end
 
 License: [Unlicense](LICENSE)

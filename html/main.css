@@ -1981,7 +1981,10 @@ audio.response-media {
 		background: rgba(255, 255, 255, 0.22);
 		touch-action: none;
 		cursor: pointer;
-		transition: left 0.3s var(--spring), right 0.3s var(--spring), background-color 0.2s var(--ease);
+		transition:
+			left 0.3s var(--spring),
+			right 0.3s var(--spring),
+			background-color 0.2s var(--ease);
 	}
 
 	.custom-scrollbar-thumb.dragging {

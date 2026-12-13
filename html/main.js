@@ -4,144 +4,166 @@ if (window.location.pathname === "/") {
 }
 
 const DEFAULT_PHRASES = ["Wanna test something?", "Sweet", "Howdy.", "..."];
+const MOD_KEY = /Mac|iPhone|iPad/.test(navigator.userAgent) ? "⌘" : "Ctrl";
+
+function msIcon(name, extraClass = "") {
+  return `<i class="msr${extraClass ? " " + extraClass : ""}" aria-hidden="true">${name}</i>`;
+}
+
 function getDefaultResponseHTML() {
   const randomPhrase = DEFAULT_PHRASES[Math.floor(Math.random() * DEFAULT_PHRASES.length)];
-  return `<div class="flex flex-col items-center justify-center">
-    <div class="text-white-500 text-xs">${randomPhrase}</div>
-    <div class="text-dark-500 text-xs mt-3">Made with <a href="https://antigravity.google" target="_blank" class="hover:underline"><span class="bg-gradient-to-r from-[#9EF3A7] via-[#1BA1E3] to-[#1B6EE3] bg-clip-text text-transparent">Antigravity</span></a> and <a href="https://opencode.ai" target="_blank" class="hover:underline"><span class="bg-gradient-to-r from-white via-gray-300 to-gray-500 bg-clip-text text-transparent">Opencode</span></a></div>
-    <div class="flex items-center gap-2 mt-2 text-gray-400 text-xs flex-wrap justify-center">
-      <a href="https://github.com/GreenVGJR/api" target="_blank" style="display:inline-flex;align-items:center;min-height:24px" class="hover:text-mint-400 transition-colors">Source Code</a><span class="text-gray-400">|</span><a href="https://status.vgjr.top" target="_blank" style="display:inline-flex;align-items:center;min-height:24px" class="hover:text-mint-400 transition-colors">Status Page</a><span class="text-gray-400">|</span><a href="https://ko-fi.com/vgjr" target="_blank" style="display:inline-flex;align-items:center;min-height:24px" class="hover:text-mint-400 transition-colors">Support :D</a>
+  return `<div class="empty font-sans">
+    <div class="empty-mark">${msIcon("science")}</div>
+    <div class="empty-title">${randomPhrase}</div>
+    <p class="empty-sub">Pick an endpoint, fill in the parameters and hit Send.</p>
+    <div class="empty-keys">
+      <span><kbd class="kbd">${MOD_KEY}</kbd><kbd class="kbd">K</kbd> Jump</span>
+      <span><kbd class="kbd">/</kbd> Filter</span>
+      <span><kbd class="kbd">${MOD_KEY}</kbd><kbd class="kbd">Enter</kbd> Send</span>
     </div>
+    <div class="empty-links">
+      <a href="https://github.com/GreenVGJR/api" target="_blank" rel="noopener" class="tonal-btn">${msIcon("code")}Source code</a>
+      <a href="https://status.vgjr.top" target="_blank" rel="noopener" class="tonal-btn">${msIcon("monitor_heart")}Status</a>
+      <a href="https://ko-fi.com/vgjr" target="_blank" rel="noopener" class="tonal-btn">${msIcon("favorite")}Support</a>
+    </div>
+    <div class="empty-credit">Frontend by <a href="https://a4itya.xyz" target="_blank" rel="noopener">aditya</a></div>
   </div>`;
 }
 const DEFAULT_RESPONSE_HTML = getDefaultResponseHTML();
 
-const initSPA = () => {
-  const fontsLink = document.createElement("link");
-  fontsLink.rel = "stylesheet";
-  fontsLink.href =
-    "https://fonts.googleapis.com/css2?family=Lexend:wght@400;500;600;700&display=swap";
-  document.head.appendChild(fontsLink);
+const PAGE_LINKS = [
+  ["/playground", "playground", "science", "Playground"],
+  ["/terms", "terms", "description", "Terms"],
+  ["/privacy", "privacy", "lock", "Privacy"],
+];
 
-  document.body.className =
-    "bg-black text-white font-sans";
+const FONT_URLS = [
+  "https://fonts.googleapis.com/css2?family=Google+Sans+Code:wght@400..600&family=Google+Sans+Flex:opsz,wght@6..144,400..800&display=swap",
+  "https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@24,400,0..1,0&icon_names=apps,arrow_forward,build,check,code,content_copy,delete_sweep,description,download,expand_more,favorite,forum,fullscreen,fullscreen_exit,info,lightbulb,list_alt,lock,lyrics,monitor_heart,music_note,person,schedule,science,search,send,tune&display=block",
+];
+
+const initSPA = () => {
+  const preconnect = document.createElement("link");
+  preconnect.rel = "preconnect";
+  preconnect.href = "https://fonts.gstatic.com";
+  preconnect.crossOrigin = "";
+  document.head.appendChild(preconnect);
+  for (const href of FONT_URLS) {
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = href;
+    document.head.appendChild(link);
+  }
+
+  document.body.className = "font-sans";
   const appRoot = document.getElementById("appRoot");
   appRoot.innerHTML = `
-    <main>
-    <div class="h-dvh flex flex-col max-w-5xl xl:max-w-[84rem] mx-auto px-4 sm:px-6 py-3 sm:py-6">
-        <section id="playgroundView" class="flex flex-col flex-1 min-h-0">
-        <div class="flex flex-col xl:grid xl:grid-cols-[150px_minmax(0,64rem)_150px] gap-1.5 xl:gap-4 flex-1 min-h-0">
-            <aside class="overflow-x-auto xl:overflow-y-auto flex-shrink-0 xl:h-full min-h-0 border-b border-dark-700 xl:border-b-0 xl:border-r xl:border-dark-700 xl:pr-3 pb-1.5 xl:pb-0 no-scrollbar">
-                <nav class="flex xl:flex-col gap-1.5" aria-label="Page navigation">
-                    <a href="/playground" data-page-link class="page-link block px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium border border-dark-500 text-gray-300 hover:border-gray-500 hover:text-white whitespace-nowrap transition-colors" data-page="playground"><svg class='ico' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'><path d='M9 3h6'/><path d='M10 3v6L4.5 18.5A2 2 0 0 0 6.2 21.5h11.6a2 2 0 0 0 1.7-3L14 9V3'/><path d='M7.5 15h9'/></svg> Playground</a>
-                    <a href="/terms" data-page-link class="page-link block px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium border border-dark-500 text-gray-300 hover:border-gray-500 hover:text-white whitespace-nowrap transition-colors" data-page="terms"><svg class='ico' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'><path d='M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z'/><polyline points='14 2 14 8 20 8'/><line x1='16' y1='13' x2='8' y2='13'/><line x1='16' y1='17' x2='8' y2='17'/></svg> Terms</a>
-                    <a href="/privacy" data-page-link class="page-link block px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium border border-dark-500 text-gray-300 hover:border-gray-500 hover:text-white whitespace-nowrap transition-colors" data-page="privacy"><svg class='ico' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'><rect x='3' y='11' width='18' height='11' rx='2'/><path d='M7 11V7a5 5 0 0 1 10 0v4'/></svg> Privacy</a>
-                    <a href="/logs" target="_blank" rel="noopener" class="page-link block px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium border border-dark-500 text-gray-300 hover:border-gray-500 hover:text-white whitespace-nowrap transition-colors"><svg class='ico' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'><line x1='8' y1='6' x2='21' y2='6'/><line x1='8' y1='12' x2='21' y2='12'/><line x1='8' y1='18' x2='21' y2='18'/><line x1='3' y1='6' x2='3.01' y2='6'/><line x1='3' y1='12' x2='3.01' y2='12'/><line x1='3' y1='18' x2='3.01' y2='18'/></svg> Logs</a>
-                </nav>
-            </aside>
+    <main class="app">
+      <aside class="sidebar">
+        <a href="/playground" data-page-link class="brand" aria-label="VGJR API playground">
+          <img src="/favicon.ico" alt="" class="brand-logo" width="36" height="36" />
+          <span class="brand-name">VGJR API</span>
+        </a>
+        <nav class="page-nav" aria-label="Page navigation">
+          ${PAGE_LINKS.map(([href, page, icon, label]) => `<a href="${href}" data-page-link data-page="${page}" class="page-link" title="${label}"><span class="ico-wrap">${msIcon(icon)}</span><span class="page-link-label">${label}</span></a>`).join("")}
+          <a href="/logs" target="_blank" rel="noopener" class="page-link" title="Logs"><span class="ico-wrap">${msIcon("list_alt")}</span><span class="page-link-label">Logs</span></a>
+        </nav>
+        <div id="categoryTabsDesktop" class="category-tabs side-cats">
+          <div class="nav-heading">Categories</div>
+          <nav id="categoryTabsDesktopNav" aria-label="Endpoint categories"></nav>
+        </div>
+      </aside>
 
-            <div class="flex flex-col flex-1 min-h-0 min-w-0">
-                <div id="urlBar" class="relative mb-3 sm:mb-2 flex-shrink-0">
-                    <div class="flex items-center bg-black/60 rounded-lg sm:rounded-xl border border-dark-500 overflow-hidden focus-within:border-white/20 transition-colors">
-                        <textarea id="urlInput" aria-label="API request URL" class="flex-1 bg-transparent py-2 sm:py-3 px-3 sm:px-4 font-mono text-xs sm:text-sm text-white placeholder-gray-600 outline-none resize-none overflow-x-auto whitespace-nowrap focus:whitespace-pre-wrap focus:break-all focus:overflow-x-auto no-scrollbar" spellcheck="false" autocomplete="off" rows="1"></textarea>
-                        <button id="copyBtn" class="copy-btn cursor-pointer p-3 text-gray-500 hover:text-mint-400 transition-colors" title="Copy URL">
-                            <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                                <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
-                            </svg>
-                        </button>
-                    </div>
-                </div>
+      <section id="playgroundView" class="workspace-shell">
+        <div id="workspaceGrid">
+          <div id="endpointPane" aria-label="Endpoints">
+            <button type="button" class="sheet-handle" data-sheet-close aria-label="Close endpoints"></button>
+            <div id="categoryTabsMobile" class="category-tabs">
+              <nav id="categoryTabsMobileNav" class="chip-row no-scrollbar" aria-label="Endpoint categories"></nav>
+            </div>
+            <div id="endpointSearchWrap">
+              <div class="search-field">
+                ${msIcon("search")}
+                <input id="endpointSearch" type="text" placeholder="Filter endpoints" spellcheck="false" autocomplete="off" aria-label="Filter endpoints" />
+                <span id="endpointSearchCount" aria-hidden="true"></span>
+                <span id="endpointSearchKbd" aria-hidden="true"><kbd class="kbd">/</kbd></span>
+              </div>
+            </div>
+            <div id="endpointsList"></div>
+          </div>
 
-                <aside id="categoryTabsMobile" class="block xl:hidden category-tabs overflow-x-auto flex-shrink-0 min-h-0 border-b border-dark-700 pb-1.5 mb-1.5 no-scrollbar">
-                    <nav id="categoryTabsMobileNav" class="flex gap-1" aria-label="Endpoint categories"></nav>
-                </aside>
-
-                <div id="workspaceGrid" class="flex flex-col md:grid md:grid-cols-[300px_1fr] gap-1.5 md:gap-4 flex-1 min-h-0">
-                    <div id="endpointPane" class="overflow-y-auto pr-1 flex-[3] md:flex-none md:h-full min-h-0 border-b border-dark-700 md:border-b-0 pb-1.5 md:pb-0 no-scrollbar">
-                        <div id="endpointSearchWrap">
-                            <input id="endpointSearch" type="text" placeholder="Filter endpoints…" spellcheck="false" autocomplete="off" aria-label="Filter endpoints" />
-                            <span id="endpointSearchCount" aria-hidden="true" style="--text-faint:#9ca3af"></span>
-                            <span id="endpointSearchKbd" aria-hidden="true"><kbd class="kbd">/</kbd></span>
-                        </div>
-                        <div id="endpointsList" class="space-y-1"></div>
-                    </div>
-
-                    <div class="flex flex-col min-h-0 min-w-0 overflow-hidden flex-[7]">
-                        <div class="bg-dark-700/30 panel-gradient rounded-lg sm:rounded-xl border border-dark-500 flex-1 flex flex-col min-h-0">
-                            <div id="responseHeader" class="rounded-t-lg sm:rounded-t-xl flex items-center justify-between px-3 sm:px-4 py-1 sm:py-1.5 border-b border-dark-500 flex-shrink-0">
-                                <span class="text-xs text-gray-500 font-mono inline-flex items-center">
-                                    <span id="statusTextWrap" class="relative inline-block overflow-hidden h-[1.2em] whitespace-nowrap">
-                                        <span id="responseTitle" class="font-semibold text-gray-400 absolute inset-0 flex items-center"></span>
-                                        <span id="responseTitleNext" class="font-semibold text-gray-400 absolute inset-0 flex items-center" style="display:none"></span>
-                                        <span id="statusSizer" class="invisible" aria-hidden="true"></span>
-                                    </span><span id="uptimeGroup" class="invisible inline-flex items-center"><span class="text-gray-400 mx-1.5">|</span><span class="inline-block overflow-hidden align-middle leading-none"><span id="uptimeDisplay" class="text-gray-500 inline-block"></span></span></span>
-                                </span>
-                                <div id="responseActions" class="flex items-center gap-2">
-                                    <button id="clearResponseBtn" class="cursor-pointer p-1.5 text-gray-400 hover:text-red-400 transition-colors flex items-center gap-1 text-xs font-semibold" title="Clear Response">
-                                        <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                                            <path d="M3 6h18"></path><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"></path><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"></path>
-                                        </svg>
-                                        <span>Clear</span>
-                                    </button>
-                                    <button id="copyResponseBtn" class="cursor-pointer p-1.5 text-gray-400 hover:text-mint-400 transition-colors flex items-center gap-1 text-xs font-semibold" title="Copy Response">
-                                        <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                                            <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
-                                        </svg>
-                                        <span>Copy</span>
-                                    </button>
-                                </div>
-                            </div>
-                            <div id="responseAreaWrap" class="relative flex-1 min-h-0">
-                                <div id="responseArea" class="response-area rounded-b-lg sm:rounded-b-xl font-mono text-[11px] sm:text-sm text-gray-300 p-2 sm:p-3 md:p-4 absolute inset-0 overflow-auto empty-state">
-                                    ${DEFAULT_RESPONSE_HTML}
-                                </div>
-                                <div id="customScrollTrack" class="custom-scrollbar-track" aria-hidden="true">
-                                    <div id="customScrollThumb" class="custom-scrollbar-thumb"></div>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div id="paramsPanel" class="mt-1.5 sm:mt-2 flex-shrink-0 hidden">
-                            <div class="bg-dark-700/30 panel-gradient rounded-lg sm:rounded-xl border border-dark-500 overflow-hidden">
-                                <button id="paramsToggle" class="w-full cursor-pointer flex items-center justify-between px-3 sm:px-4 py-1.5 sm:py-2 text-xs text-gray-400 hover:text-gray-200 transition-colors">
-                                    <span class="flex items-center gap-1.5">
-                                        <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                                            <line x1="4" y1="21" x2="4" y2="14"></line><line x1="4" y1="10" x2="4" y2="3"></line><line x1="12" y1="21" x2="12" y2="12"></line><line x1="12" y1="8" x2="12" y2="3"></line><line x1="20" y1="21" x2="20" y2="16"></line><line x1="20" y1="12" x2="20" y2="3"></line><line x1="1" y1="14" x2="7" y2="14"></line><line x1="9" y1="8" x2="15" y2="8"></line><line x1="17" y1="16" x2="23" y2="16"></line>
-                                        </svg>
-                                        <span>Parameters</span>
-                                        <span id="paramsCount" class="text-[10px] bg-dark-500 px-1.5 py-0.5 rounded-full font-mono">0</span>
-                                    </span>
-                                    <svg id="paramsChevron" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="transition-transform duration-200">
-                                        <polyline points="6 9 12 15 18 9"></polyline>
-                                    </svg>
-                                </button>
-                                <div id="paramsBody" class="params-body no-scrollbar"><div id="paramsContainer" class="px-2 sm:px-3 pb-2 sm:pb-3 space-y-1.5 sm:space-y-2"></div></div>
-                            </div>
-                        </div>
-
-                        <div id="sendRow" class="mt-2 sm:mt-3 mb-4 md:mb-0 pb-[env(safe-area-inset-bottom)] flex flex-col md:flex-row items-center gap-2 sm:gap-4 flex-shrink-0">
-                            <button id="sendBtn" disabled aria-disabled="true" class="w-full md:flex-1 text-black font-semibold py-2 sm:py-2.5 px-5 sm:px-6 rounded-lg text-sm sm:text-base transition-colors flex items-center justify-center gap-2 cursor-pointer outline-none focus:outline-none active:outline-none opacity-50 cursor-not-allowed">
-                                <span class="send-label">Send</span><span class="send-arrow">➜</span>
-                            </button>
-                        </div>
-                    </div>
-                </div>
+          <div class="main-col">
+            <button id="endpointPicker" type="button" class="endpoint-picker" aria-controls="endpointPane" aria-expanded="false">
+              <span class="picker-icon" id="endpointPickerIcon">${msIcon("apps")}</span>
+              <span class="picker-text">
+                <span class="picker-label" id="endpointPickerLabel">Endpoint</span>
+                <span class="picker-path" id="endpointPickerPath">Choose an endpoint</span>
+              </span>
+              ${msIcon("expand_more", "picker-chevron")}
+            </button>
+            <div class="composer">
+              <div id="urlBar">
+                <span class="url-method">GET</span>
+                <textarea id="urlInput" aria-label="API request URL" class="no-scrollbar" spellcheck="false" autocomplete="off" rows="1"></textarea>
+                <button id="copyBtn" type="button" class="icon-btn" title="Copy URL" aria-label="Copy URL">${msIcon("content_copy")}</button>
+              </div>
+              <div id="sendRow">
+                <button id="sendBtn" type="button" disabled aria-disabled="true" class="opacity-50 cursor-not-allowed"><span class="send-label">Send</span><span class="send-arrow">${msIcon("send")}</span></button>
+              </div>
             </div>
 
-            <aside id="categoryTabsDesktop" class="hidden xl:block category-tabs overflow-y-auto flex-shrink-0 xl:h-full min-h-0 border-l border-dark-700 xl:pl-3 pb-1.5 no-scrollbar">
-                <div class="rail-label text-[10px] font-semibold uppercase tracking-widest text-gray-400 px-1 mb-2">Category</div>
-                <nav id="categoryTabsDesktopNav" class="flex flex-col gap-1" aria-label="Endpoint categories"></nav>
-            </aside>
-        </div>
-        <div id="paletteOverlay" class="palette-overlay" hidden>
-            <div class="palette-box" role="dialog" aria-modal="true" aria-label="Jump to endpoint">
-                <input id="paletteInput" type="text" placeholder="Jump to endpoint… (all categories)" spellcheck="false" autocomplete="off" aria-label="Jump to endpoint" />
-                <div id="paletteList" role="listbox" aria-label="Matching endpoints"></div>
-                <div class="palette-hint">↑↓ navigate · Enter select · Esc close</div>
+            <div id="paramsPanel" class="hidden">
+              <div class="params-card">
+                <button id="paramsToggle" type="button" aria-controls="paramsBody">
+                  <span class="params-title">${msIcon("tune")}<span>Parameters</span><span id="paramsCount">0</span></span>
+                  <span class="params-chevron-wrap"><i id="paramsChevron" class="msr" aria-hidden="true">expand_more</i></span>
+                </button>
+                <div id="paramsBody" class="params-body no-scrollbar"><div id="paramsContainer" class="params-list"></div></div>
+              </div>
             </div>
+
+            <div id="responseCard" class="response-card">
+              <div id="responseHeader">
+                <span class="status-pill">
+                  <span id="statusTextWrap">
+                    <span id="responseTitle" class="absolute inset-0 flex items-center"></span>
+                    <span id="responseTitleNext" class="absolute inset-0 flex items-center" style="display:none"></span>
+                    <span id="statusSizer" class="invisible" aria-hidden="true"></span>
+                  </span>
+                  <span id="uptimeGroup" class="invisible">${msIcon("schedule")}<span class="uptime-clip"><span id="uptimeDisplay"></span></span></span>
+                </span>
+                <div id="responseActions" class="response-actions">
+                  <button id="clearResponseBtn" type="button" class="action-btn is-danger" title="Clear response">${msIcon("delete_sweep")}<span>Clear</span></button>
+                  <button id="copyResponseBtn" type="button" class="action-btn" title="Copy response">${msIcon("content_copy")}<span>Copy</span></button>
+                  <button id="fullscreenResponseBtn" type="button" class="action-btn icon-only" title="Fullscreen" aria-label="Fullscreen" aria-pressed="false">${msIcon("fullscreen")}</button>
+                </div>
+              </div>
+              <div id="responseAreaWrap">
+                <div id="responseArea" class="font-mono empty-state">${DEFAULT_RESPONSE_HTML}</div>
+                <div id="customScrollTrack" class="custom-scrollbar-track" aria-hidden="true">
+                  <div id="customScrollThumb" class="custom-scrollbar-thumb"></div>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
-        </section>
-    </div>
+        <div id="sheetScrim" data-sheet-close aria-hidden="true"></div>
+      </section>
+
+      <div id="paletteOverlay" class="palette-overlay" hidden>
+        <div class="palette-box" role="dialog" aria-modal="true" aria-label="Jump to endpoint">
+          <div class="palette-search">
+            ${msIcon("search")}
+            <input id="paletteInput" type="text" placeholder="Jump to any endpoint" spellcheck="false" autocomplete="off" aria-label="Jump to endpoint" />
+          </div>
+          <div id="paletteList" role="listbox" aria-label="Matching endpoints"></div>
+          <div class="palette-hint">
+            <span><kbd class="kbd">↑</kbd><kbd class="kbd">↓</kbd> Navigate</span>
+            <span><kbd class="kbd">Enter</kbd> Select</span>
+            <span><kbd class="kbd">Esc</kbd> Close</span>
+          </div>
+        </div>
+      </div>
     </main>`;
 };
 
@@ -205,38 +227,25 @@ const CATEGORIES = [
 const ALL_TAB = ["all", "All"];
 
 const CAT_ICON = {
-  all: "<svg class='ico' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'><path d='M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z'/><path d='M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z'/></svg>",
-  search: "<svg class='ico' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'><circle cx='11' cy='11' r='8'/><line x1='21' y1='21' x2='16.65' y2='16.65'/></svg>",
-  suggestion: "<svg class='ico' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'><path d='M9 18h6'/><path d='M10 22h4'/><path d='M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.4 1 2.3h6c0-.9.4-1.8 1-2.3A7 7 0 0 0 12 2z'/></svg>",
-  profile: "<svg class='ico' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'><path d='M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2'/><circle cx='12' cy='7' r='4'/></svg>",
-  lyrics: "<svg class='ico' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'><rect x='9' y='2' width='6' height='12' rx='3'/><path d='M5 10a7 7 0 0 0 14 0'/><line x1='12' y1='19' x2='12' y2='22'/></svg>",
-  tools: "<svg class='ico' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'><line x1='4' y1='21' x2='4' y2='14'/><line x1='4' y1='10' x2='4' y2='3'/><line x1='12' y1='21' x2='12' y2='12'/><line x1='12' y1='8' x2='12' y2='3'/><line x1='20' y1='21' x2='20' y2='16'/><line x1='20' y1='12' x2='20' y2='3'/><line x1='1' y1='14' x2='7' y2='14'/><line x1='9' y1='8' x2='15' y2='8'/><line x1='17' y1='16' x2='23' y2='16'/></svg>",
-  discord_tools: "<svg class='ico' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'><path d='M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z'/></svg>",
-  info: "<svg class='ico' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'><circle cx='12' cy='12' r='10'/><line x1='12' y1='16' x2='12' y2='12'/><line x1='12' y1='8' x2='12.01' y2='8'/></svg>",
-  download: "<svg class='ico' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'><path d='M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4'/><polyline points='7 10 12 15 17 10'/><line x1='12' y1='15' x2='12' y2='3'/></svg>",
-  music: "<svg class='ico' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'><path d='M9 18V5l12-2v13'/><circle cx='6' cy='18' r='3'/><circle cx='18' cy='16' r='3'/></svg>",
+  all: "apps",
+  search: "search",
+  suggestion: "lightbulb",
+  profile: "person",
+  lyrics: "lyrics",
+  tools: "build",
+  discord_tools: "forum",
+  info: "info",
+  download: "download",
+  music: "music_note",
 };
 
 function renderCategoryTabs() {
   const tabs = [ALL_TAB, ...CATEGORIES];
+  const tabHTML = ([key, label]) => `<button type="button" class="tab-btn" data-category="${key}">${msIcon(CAT_ICON[key] || "apps")}<span>${label}</span></button>`;
   const mobileNav = document.getElementById("categoryTabsMobileNav");
   const desktopNav = document.getElementById("categoryTabsDesktopNav");
-  if (mobileNav) {
-    mobileNav.innerHTML = tabs
-      .map(
-        ([key, label]) =>
-          `<button class="tab-btn cursor-pointer px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-full text-xs sm:text-sm font-medium border border-dark-500 text-gray-300 hover:border-gray-500 whitespace-nowrap" data-category="${key}">${(CAT_ICON[key]||"")+label}</button>`,
-      )
-      .join("");
-  }
-  if (desktopNav) {
-    desktopNav.innerHTML = tabs
-      .map(
-        ([key, label]) =>
-          `<button class="tab-btn cursor-pointer block w-full text-left px-2.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium border border-dark-500 text-gray-300 hover:border-gray-500 hover:text-white whitespace-nowrap transition-colors" data-category="${key}">${(CAT_ICON[key]||"")+label}</button>`,
-      )
-      .join("");
-  }
+  if (mobileNav) mobileNav.innerHTML = tabs.map(tabHTML).join("");
+  if (desktopNav) desktopNav.innerHTML = tabs.map(tabHTML).join("");
 }
 
 function humanizeEndpoint(path) {
@@ -645,7 +654,6 @@ const STATUS_BASE_CLASS = "absolute inset-0 flex items-center";
 const statusTextWrap = document.getElementById("statusTextWrap");
 const statusSizer = document.getElementById("statusSizer");
 
-// One rAF pass per frame: all geometry reads first, then all style writes.
 const layoutJobs = new Map();
 const layoutPending = new Set();
 const layoutCtx = {};
@@ -664,9 +672,7 @@ function requestLayout(name) {
     const jobs = [];
     layoutPending.forEach((name) => jobs.push(layoutJobs.get(name)));
     layoutPending.clear();
-    // READ PHASE - cache all measurements before touching the DOM.
     for (const job of jobs) job.read(layoutCtx);
-    // WRITE PHASE - apply all pending style changes from cached values.
     for (const job of jobs) job.write(layoutCtx);
   });
 }
@@ -840,11 +846,8 @@ function setPageLinkState(page) {
   document.querySelectorAll(".page-link").forEach((link) => {
     const active = link.dataset.page === page;
     link.classList.toggle("active", active);
-    link.classList.toggle("text-white", active);
-    link.classList.toggle("text-gray-300", !active);
-    link.classList.toggle("border-mint-400", active);
-    link.classList.toggle("border-dark-500", !active);
-    link.classList.toggle("bg-white/10", active);
+    if (active) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
   });
 }
 
@@ -856,6 +859,11 @@ function setPlaygroundChromeVisible(visible) {
   responseHeader.classList.toggle("hidden", !visible);
   responseActions.classList.toggle("hidden", !visible);
   sendRow.classList.toggle("hidden", !visible);
+  document.getElementById("endpointPicker")?.classList.toggle("hidden", !visible);
+  if (!visible) {
+    setEndpointSheet(false);
+    setResponseFullscreen(false);
+  }
 }
 
 function setScrollTrackVisible(visible) {
@@ -874,24 +882,27 @@ function renderLegalPage(page) {
   responseArea.classList.remove("empty-state", "font-mono");
   responseArea.classList.add("font-sans", "no-scrollbar");
   responseArea.innerHTML = `
-        <section class="rounded-xl sm:rounded-2xl border border-dark-500 bg-black/30 p-5 sm:p-8 mb-4 sm:mb-5">
-            <h1 class="text-3xl sm:text-5xl font-bold tracking-[-0.06em] text-white">${legal.title}</h1>
-            ${legal.description ? `<p class="mt-4 text-sm sm:text-base text-gray-400 max-w-3xl">${legal.description}</p>` : ""}
-        </section>
-
-        <section class="grid gap-3 sm:gap-4">
-            ${legal.sections
-              .map(
-                ([title, text], index) => `
-                <article id="legal-section-${page}-${index}" class="rounded-xl border border-dark-500 bg-black/35 p-4 sm:p-5 scroll-mt-4">
-                    <h2 class="text-sm sm:text-base font-semibold text-white mb-2"><span class="text-mint-400 font-mono">${String(index + 1).padStart(2, "0")}.</span> ${title}</h2>
-                    <p class="text-sm text-gray-400 leading-6">${text}</p>
-                </article>
-            `,
-              )
-              .join("")}
-        </section>
-    `;
+    <div class="legal">
+      <header class="legal-hero">
+        <span class="legal-eyebrow">${msIcon(page === "terms" ? "description" : "lock")}Legal</span>
+        <h1 class="legal-title">${legal.title}</h1>
+        <a href="${legal.switchPath}" data-page-link class="tonal-btn">${legal.switchLabel}${msIcon("arrow_forward")}</a>
+      </header>
+      <div class="legal-list">
+        ${legal.sections
+          .map(
+            ([title, text], index) => `
+          <article id="legal-section-${page}-${index}" class="legal-item">
+            <span class="legal-num">${String(index + 1).padStart(2, "0")}</span>
+            <div>
+              <h2>${title}</h2>
+              <p>${text}</p>
+            </div>
+          </article>`,
+          )
+          .join("")}
+      </div>
+    </div>`;
 
   setPlaygroundChromeVisible(false);
   paramsPanel.classList.add("hidden");
@@ -1015,9 +1026,6 @@ defineLayoutJob(
   "urlHeight",
   (ctx) => {
     if (!urlInput) return;
-    // Measurement setup: restoring "auto" is required to read the natural
-    // content height. This stays in the read phase so the final height/overflow
-    // writes happen together with all other pending style changes.
     urlInput.style.height = "auto";
     ctx.urlScrollHeight = urlInput.scrollHeight;
   },
@@ -1039,7 +1047,7 @@ urlInput.addEventListener("focus", adjustHeight);
 window.addEventListener("resize", adjustHeight);
 
 function updateStatusUI(ok, status, duration) {
-  slideStatusText(`${status} • ${duration}ms`, "font-semibold text-gray-400");
+  slideStatusText(`${status} | ${duration}ms`, ok ? "font-semibold text-mint-400" : "font-semibold text-red-400");
   statusText.textContent = ok ? "OK" : "Error";
   statusText.className = ok ? "text-mint-400" : "text-red-400";
 }
@@ -1385,10 +1393,10 @@ async function performRequest(targetUrl, retryCount = 0, vsPopupRetried = false)
 
             responseArea.classList.add("empty-state");
             const mediaTag = isVideo
-              ? `<video src="${escapeAttribute(mediaUrl)}" controls class="max-w-full max-h-full rounded-lg shadow-lg" style="object-fit: contain;"></video>`
+              ? `<video src="${escapeAttribute(mediaUrl)}" controls class="response-media"></video>`
               : isAudio
-                ? `<audio src="${escapeAttribute(mediaUrl)}" controls preload="auto" class="w-full max-w-full rounded-lg shadow-lg"></audio>`
-                : `<img src="${escapeAttribute(mediaUrl)}" alt="Download" class="max-w-full max-h-full rounded-lg shadow-lg" style="object-fit: contain;" />`;
+                ? `<audio src="${escapeAttribute(mediaUrl)}" controls preload="auto" class="response-media"></audio>`
+                : `<img src="${escapeAttribute(mediaUrl)}" alt="Download" class="response-media" />`;
 
             if (isAudio) {
               responseArea.innerHTML = `<div class="w-full h-full flex items-center justify-center p-4">${mediaTag}</div>`;
@@ -1433,7 +1441,7 @@ async function performRequest(targetUrl, retryCount = 0, vsPopupRetried = false)
 
     if ((contentType.startsWith("image/") && !payloadLooksTextual) && !nonStandardCoding) {
       await renderBlobMedia(response, startTime, (url) =>
-        `<img src="${url}" alt="API Response" class="max-w-full max-h-full rounded-lg shadow-lg" style="object-fit: contain;" />`);
+        `<img src="${url}" alt="API Response" class="response-media" />`);
     } else if (
       (contentType.startsWith("video/") ||
         contentType === "application/octet-stream") &&
@@ -1441,10 +1449,10 @@ async function performRequest(targetUrl, retryCount = 0, vsPopupRetried = false)
       !nonStandardCoding
     ) {
       await renderBlobMedia(response, startTime, (url) =>
-        `<video src="${url}" controls class="max-w-full max-h-full rounded-lg shadow-lg" style="object-fit: contain;"></video>`);
+        `<video src="${url}" controls class="response-media"></video>`);
     } else if (contentType.startsWith("audio/") && !nonStandardCoding) {
       await renderBlobMedia(response, startTime, (url) =>
-        `<audio src="${url}" controls class="w-full max-w-full rounded-lg shadow-lg"></audio>`);
+        `<audio src="${url}" controls class="response-media"></audio>`);
     } else {
       responseArea.classList.remove("empty-state");
 
@@ -1598,7 +1606,7 @@ async function performRequest(targetUrl, retryCount = 0, vsPopupRetried = false)
                 preElement.innerHTML = fragments.join("");
                 preElement.scrollTop = scrollTop;
                 updateStatusUI(resOk, resStatus, duration);
-              }, 270); // 240 + Usual JS-Frame
+              }, 270);
             }
           };
 
@@ -1799,7 +1807,7 @@ function renderParamControl(p, i) {
                     ${titleAttr}
                 >
                     <span class="param-enum-selected${value ? "" : " is-placeholder"}">${escapeHTML(value || "enum")}</span>
-                    <span class="param-enum-arrow" aria-hidden="true">v</span>
+                    <i class="msr param-enum-arrow" aria-hidden="true">expand_more</i>
                 </button>
                 <div class="param-enum-menu no-scrollbar" role="listbox" hidden>
                     <button type="button" class="param-enum-option${value === "" ? " selected" : ""}" data-value="" role="option" aria-selected="${value === "" ? "true" : "false"}">enum</button>
@@ -1830,12 +1838,12 @@ function renderParamControl(p, i) {
                     ${titleAttr}
                 >
                     <span class="param-enum-selected${selectedValues.length ? "" : " is-placeholder"}">${selectedValues.length ? escapeHTML(selectedValues.join(", ")) : "enum (multi)"}</span>
-                    <span class="param-enum-arrow" aria-hidden="true">v</span>
+                    <i class="msr param-enum-arrow" aria-hidden="true">expand_more</i>
                 </button>
                 <div class="param-enum-menu no-scrollbar" role="listbox" hidden>
                     ${enumOptions.map((option) => {
                       const isChecked = selectedValues.includes(option) ? " checked" : "";
-                      return `<button type="button" class="param-enum-option param-enum-multi-option${isChecked}" data-value="${escapeAttribute(option)}" role="option" aria-selected="${isChecked ? "true" : "false"}"><span class="param-enum-check" aria-hidden="true">${isChecked ? "\u2611" : "\u2610"}</span>${escapeHTML(option)}</button>`;
+                      return `<button type="button" class="param-enum-option param-enum-multi-option${isChecked}" data-value="${escapeAttribute(option)}" role="option" aria-selected="${isChecked ? "true" : "false"}"><i class="msr param-enum-check" aria-hidden="true">check</i>${escapeHTML(option)}</button>`;
                     }).join("")}
                 </div>
             </div>
@@ -1932,8 +1940,6 @@ function setEnumMultiControlValue(control, toggleValue, notify = true) {
     const isChecked = current.includes(option.dataset.value);
     option.classList.toggle("checked", isChecked);
     option.setAttribute("aria-selected", isChecked ? "true" : "false");
-    const check = option.querySelector(".param-enum-check");
-    if (check) check.textContent = isChecked ? "\u2611" : "\u2610";
   });
 
   if (notify) hiddenInput.dispatchEvent(new Event("change", { bubbles: true }));
@@ -1963,8 +1969,6 @@ function setEnumMultiControlValueSync(control, value) {
     const isChecked = values.includes(option.dataset.value);
     option.classList.toggle("checked", isChecked);
     option.setAttribute("aria-selected", isChecked ? "true" : "false");
-    const check = option.querySelector(".param-enum-check");
-    if (check) check.textContent = isChecked ? "\u2611" : "\u2610";
   });
 }
 
@@ -2137,7 +2141,7 @@ function renderParams() {
     setupEnumControls();
   } else {
     paramsContainer.innerHTML =
-      '<div class="text-xs text-gray-500 text-center py-2">No parameters needed.</div>';
+      '<div class="params-empty">No parameters needed.</div>';
   }
 
   scheduleRestoreResponseArea();
@@ -2247,8 +2251,6 @@ function scheduleRestoreResponseArea() {
   setTimeout(() => requestAnimationFrame(restoreResponseArea), delay);
 }
 
-// Turnstile is downloaded on demand (only when a 403 actually requires a
-// challenge) instead of being pulled in on every normal playground load.
 let turnstileLoadPromise = null;
 
 function loadTurnstileScript() {
@@ -2320,7 +2322,6 @@ function showTurnstileChallenge() {
 
   loadTurnstileScript()
     .then(() => {
-      // The widget placeholder may have been replaced while the script loaded.
       if (!document.getElementById("turnstileWidget")) return;
       renderWidget();
     })
@@ -2417,7 +2418,48 @@ function endpointSkeletonHTML() {
   return `<div class="space-y-3" data-skeleton="true" role="status" aria-label="Loading endpoints">${group([92, 78, 85, 64])}${group([88, 71, 80])}${group([90, 68, 76, 58])}<span class="sr-only">Loading endpoints…</span></div>`;
 }
 
+function setEndpointSheet(open) {
+  document.body.classList.toggle("sheet-open", open);
+  document.getElementById("endpointPicker")?.setAttribute("aria-expanded", open ? "true" : "false");
+  if (open) {
+    requestAnimationFrame(() => endpointsList.querySelector(".endpoint-item.active")?.scrollIntoView({ block: "center" }));
+  }
+}
+
+function updateEndpointPicker() {
+  const icon = document.getElementById("endpointPickerIcon");
+  const label = document.getElementById("endpointPickerLabel");
+  const pathEl = document.getElementById("endpointPickerPath");
+  if (!icon || !label || !pathEl) return;
+  const catLabel = (CATEGORIES.find((c) => c[0] === currentCategory) || [null, "Endpoint"])[1];
+  icon.innerHTML = msIcon(CAT_ICON[currentCategory] || "apps");
+  label.textContent = catLabel;
+  if (!currentEndpoint) {
+    pathEl.textContent = "Choose an endpoint";
+    return;
+  }
+  const path = String(currentEndpoint.path);
+  const cut = path.indexOf("/", 1);
+  const base = cut > 0 ? path.slice(0, cut) : "";
+  pathEl.innerHTML = `<span class="ep-base">${escapeHTML(base)}</span>${escapeHTML(path.slice(base.length))}`;
+}
+
+document.getElementById("endpointPicker")?.addEventListener("click", () => {
+  if (isVerifying()) return;
+  setEndpointSheet(!document.body.classList.contains("sheet-open"));
+});
+
+document.addEventListener("click", (event) => {
+  const target = event.target instanceof Element ? event.target : null;
+  if (target?.closest("[data-sheet-close]")) setEndpointSheet(false);
+});
+
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && document.body.classList.contains("sheet-open")) setEndpointSheet(false);
+});
+
 function renderEndpoints(animate = false) {
+  updateEndpointPicker();
   const categoryEndpoints = endpoints[currentCategory] || [];
   const q = epSearchText.trim();
 
@@ -2464,22 +2506,15 @@ function renderEndpoints(animate = false) {
 
   const renderBody = () => {
     if (totalCount === 0) {
-      if (hasLoadedEndpoints()) {
-        return `
-            <div class="text-gray-400 text-xs p-4 text-center">
-                No endpoints found.
-            </div>
-         `;
-      }
+      if (hasLoadedEndpoints()) return `<div class="ep-empty">No endpoints found.</div>`;
       return endpointSkeletonHTML();
     }
     if (shownCount === 0) {
       return `
-            <div class="text-gray-400 text-xs p-4 text-center">
-                <div>No matches for &ldquo;${escapeHTML(q)}&rdquo;</div>
-                <button data-clear-search class="cursor-pointer mt-2 px-3 py-2 rounded-full text-xs font-medium border border-dark-500 text-gray-300 hover:border-gray-500 hover:text-white transition-colors">Clear search</button>
-            </div>
-         `;
+        <div class="ep-empty">
+          <div>No matches for &ldquo;${escapeHTML(q)}&rdquo;</div>
+          <button type="button" data-clear-search class="tonal-btn">Clear search</button>
+        </div>`;
     }
     return groups
       .map((g) => {
@@ -2489,26 +2524,21 @@ function renderEndpoints(animate = false) {
           .map(({ ep, cat }) => {
             const index = indexByPath.get(ep.path);
             const isActive = currentEndpoint && currentEndpoint.path === ep.path;
-            return `
-        <button
-            class="endpoint-item cursor-pointer block w-full text-left py-1 px-2 sm:px-3 rounded-lg font-mono text-[11px] sm:text-xs hover:bg-dark-700 ${isActive ? "active bg-dark-700 text-mint-400 border-l-2 border-mint-400" : ""} break-all transition-colors"
-            data-index="${index}" data-cat="${escapeAttribute(cat)}" role="option" aria-selected="${isActive ? "true" : "false"}"
-        >
-            ${escapeHTML(ep.path)}
-        </button>
-    `;
+            const path = String(ep.path);
+            const cut = path.indexOf("/", 1);
+            const base = cut > 0 ? path.slice(0, cut) : "";
+            return `<button type="button" class="endpoint-item${isActive ? " active" : ""}" data-index="${index}" data-cat="${escapeAttribute(cat)}" role="option" aria-selected="${isActive ? "true" : "false"}"><span class="ep-base">${escapeHTML(base)}</span>${escapeHTML(path.slice(base.length))}</button>`;
           })
           .join("");
         return `
-            <div class="ep-group-wrap" role="group" aria-label="${escapeAttribute(g.name)}">
-                <button class="ep-group" style="min-height:28px;--text-faint:#9ca3af" data-group="${escapeAttribute(g.name)}" data-scope="${escapeAttribute(g.scope)}" data-collapsed="${collapsed ? "true" : "false"}" aria-expanded="${collapsed ? "false" : "true"}">
-                    <svg class="ep-chevron" xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
-                    <span>${escapeHTML(g.name)}</span>
-                    <span class="ep-count">${g.items.length}</span>
-                </button>
-                <div class="ep-group-items space-y-1" role="listbox" aria-label="${escapeAttribute(g.name)} endpoints" data-collapsed="${collapsed ? "true" : "false"}">${rows}</div>
-            </div>
-        `;
+          <div class="ep-group-wrap" role="group" aria-label="${escapeAttribute(g.name)}">
+            <button type="button" class="ep-group" data-group="${escapeAttribute(g.name)}" data-scope="${escapeAttribute(g.scope)}" data-collapsed="${collapsed ? "true" : "false"}" aria-expanded="${collapsed ? "false" : "true"}">
+              ${msIcon("expand_more", "ep-chevron")}
+              <span>${escapeHTML(g.name)}</span>
+              <span class="ep-count">${g.items.length}</span>
+            </button>
+            <div class="ep-group-items ep-stack" role="listbox" aria-label="${escapeAttribute(g.name)} endpoints" data-collapsed="${collapsed ? "true" : "false"}">${rows}</div>
+          </div>`;
       })
       .join("");
   };
@@ -2525,8 +2555,8 @@ function renderEndpoints(animate = false) {
   if (animate && oldHTML && !oldHTML.includes("data-skeleton")) {
     endpointsList.classList.add("is-animating");
     endpointsList.innerHTML = `
-            <div class="swipe-layer old space-y-1">${oldHTML}</div>
-            <div class="swipe-layer new space-y-1">${newHTML}</div>
+            <div class="swipe-layer old ep-stack">${oldHTML}</div>
+            <div class="swipe-layer new ep-stack">${newHTML}</div>
         `;
 
     const finishSwipe = () => {
@@ -2549,23 +2579,20 @@ function renderEndpoints(animate = false) {
 
     animationTimeout = setTimeout(finishSwipe, 700);
   } else if (animate && (!oldHTML || oldHTML.includes("data-skeleton"))) {
-    // First load: slide the new list in (no outgoing layer).
     endpointsList.classList.remove("is-animating");
-    endpointsList.innerHTML = `<div class="ep-first-in space-y-1">${newHTML}</div>`;
+    endpointsList.innerHTML = `<div class="ep-first-in ep-stack">${newHTML}</div>`;
     afterPaint();
   } else {
     endpointsList.classList.remove("is-animating");
-    endpointsList.innerHTML = `<div class="space-y-1">${newHTML}</div>`;
+    endpointsList.innerHTML = `<div class="ep-stack">${newHTML}</div>`;
     afterPaint();
   }
 }
 
-// Delegated listener: the list is re-rendered often, so bind only once.
 endpointsList.addEventListener("click", (event) => {
   const target = event.target instanceof Element ? event.target : null;
   if (!target) return;
 
-  // The outgoing swipe layer is inert; it has no listeners in the old code.
   if (target.closest(".swipe-layer.old")) return;
 
   const clearSearchBtn = target.closest("[data-clear-search]");
@@ -2590,7 +2617,7 @@ endpointsList.addEventListener("click", (event) => {
     const index = parseInt(itemBtn.dataset.index);
     const ep = visibleEndpoints[index];
     if (!ep) return;
-    selectEndpoint(ep, visibleEpCats[index] || currentCategory);
+    if (selectEndpoint(ep, visibleEpCats[index] || currentCategory)) setEndpointSheet(false);
     setActiveCategoryTab();
   }
 });
@@ -2852,21 +2879,13 @@ async function copyToClipboard(text) {
 }
 
 copyBtn.addEventListener("click", async () => {
-  const fullUrl = urlInput.value;
   try {
-    await copyToClipboard(fullUrl);
-    copyBtn.innerHTML = `
-            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <polyline points="20,6 9,17 4,12"></polyline>
-            </svg>
-        `;
+    await copyToClipboard(urlInput.value);
+    copyBtn.innerHTML = msIcon("check");
+    copyBtn.classList.add("is-done");
     setTimeout(() => {
-      copyBtn.innerHTML = `
-                <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
-                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2-2v1"></path>
-                </svg>
-            `;
+      copyBtn.innerHTML = msIcon("content_copy");
+      copyBtn.classList.remove("is-done");
     }, 1500);
   } catch (err) {}
 });
@@ -2885,6 +2904,27 @@ copyResponseBtn.addEventListener("click", async () => {
       copyResponseBtn.classList.remove("text-mint-400");
     }, 1500);
   } catch (err) {}
+});
+
+function setResponseFullscreen(on) {
+  const card = document.getElementById("responseCard");
+  const btn = document.getElementById("fullscreenResponseBtn");
+  if (!card || !btn || card.classList.contains("is-fullscreen") === on) return;
+  hideKeyPathPopover();
+  card.classList.toggle("is-fullscreen", on);
+  document.body.classList.toggle("response-fullscreen", on);
+  btn.innerHTML = msIcon(on ? "fullscreen_exit" : "fullscreen");
+  btn.title = on ? "Exit fullscreen" : "Fullscreen";
+  btn.setAttribute("aria-label", btn.title);
+  btn.setAttribute("aria-pressed", on ? "true" : "false");
+}
+
+document.getElementById("fullscreenResponseBtn").addEventListener("click", () => {
+  setResponseFullscreen(!document.body.classList.contains("response-fullscreen"));
+});
+
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !event.defaultPrevented && document.body.classList.contains("response-fullscreen")) setResponseFullscreen(false);
 });
 
 clearResponseBtn.addEventListener("click", () => {
@@ -3033,22 +3073,21 @@ function syntaxHighlight(json) {
   return result;
 }
 
-// ----- Key path popover: click a JSON key in the response to see retrieve paths -----
 
 const keyPathPopover = document.createElement("div");
 keyPathPopover.style.display = "none";
 keyPathPopover.className = "fixed z-50 select-none";
 keyPathPopover.innerHTML = `
-  <div class="rounded-lg border border-dark-500 bg-dark-700 shadow-xl overflow-hidden" style="min-width:250px;max-width:min(460px,90vw)">
-    <button type="button" data-path-row class="w-full flex items-start gap-2 px-3 py-2 text-left transition-colors cursor-pointer hover:bg-dark-600">
-      <span class="text-[10px] font-semibold text-gray-500 shrink-0" style="width:108px;line-height:15px;margin-top:2px">Dot notation</span>
-      <span class="font-mono text-xs text-gray-200 flex-1 min-w-0" style="word-break:break-all" data-path-value></span>
-      <span class="text-[10px] font-semibold text-mint-400 opacity-0 transition-opacity shrink-0" style="margin-top:2px" data-path-copied>Copied!</span>
+  <div class="kp-card">
+    <button type="button" data-path-row class="kp-row">
+      <span class="kp-label">Dot notation</span>
+      <span class="kp-value" data-path-value></span>
+      <span class="kp-copied opacity-0 transition-opacity" data-path-copied>Copied</span>
     </button>
-    <button type="button" data-path-row class="w-full flex items-start gap-2 px-3 py-2 text-left transition-colors cursor-pointer border-t border-dark-600 hover:bg-dark-600">
-      <span class="text-[10px] font-semibold text-gray-500 shrink-0" style="width:108px;line-height:15px;margin-top:2px">Semicolon notation</span>
-      <span class="font-mono text-xs text-gray-200 flex-1 min-w-0" style="word-break:break-all" data-path-value></span>
-      <span class="text-[10px] font-semibold text-mint-400 opacity-0 transition-opacity shrink-0" style="margin-top:2px" data-path-copied>Copied!</span>
+    <button type="button" data-path-row class="kp-row">
+      <span class="kp-label">Semicolon notation</span>
+      <span class="kp-value" data-path-value></span>
+      <span class="kp-copied opacity-0 transition-opacity" data-path-copied>Copied</span>
     </button>
   </div>
 `;
@@ -3303,7 +3342,6 @@ function updateUptime() {
     .map((v) => v.toString().padStart(2, "0"))
     .join(":");
 
-  // First real value slides in with the same animation as the status label.
   if (!uptimeRevealed) {
     uptimeRevealed = true;
     document.getElementById("uptimeGroup")?.classList.remove("invisible");
@@ -3389,7 +3427,6 @@ fetchInitialEndpoints().then(() => {
         const deltaRatio = deltaY / maxThumbTop;
         responseArea.scrollTop = ctx.dragStartScrollTop + deltaRatio * scrollable;
       }
-      // Keep the drag loop alive for the next frame, through the same pass.
       if (isDragging) requestLayout("scrollDrag");
     },
   );

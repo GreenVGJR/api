@@ -1,22 +1,26 @@
 @import "tailwindcss";
 
 @theme {
-	--font-sans: "Lexend", -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, "Noto Sans", "sans-serif";
-	--default-font-family: "Lexend", -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, "Noto Sans", "sans-serif";
-	--font-mono: ui-monospace, "SF Mono", "Menlo", "Monaco", "Cascadia Code", "Consolas", "Liberation Mono", "Courier New", "monospace";
-	--color-mint-400: #ffffff;
-	--color-mint-500: #f0f0f0;
-	--color-mint-600: #d4d4d4;
-	--color-dark-900: #0a0a0a;
-	--color-dark-800: #141414;
-	--color-dark-700: #1f1f1f;
-	--color-dark-600: #2a2a2a;
-	--color-dark-500: #3a3a3a;
+	--font-sans: "Google Sans Flex", "Google Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+	--default-font-family: "Google Sans Flex", "Google Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+	--font-mono: "Google Sans Code", ui-monospace, "Cascadia Code", Consolas, "Liberation Mono", monospace;
+	--color-gray-300: #dbdee1;
+	--color-gray-400: #b5bac1;
+	--color-gray-500: #949ba4;
+	--color-gray-600: #80848e;
+	--color-red-400: #f57f82;
+	--color-yellow-400: #f0b232;
+	--color-blue-400: #00a8fc;
+	--color-mint-400: #4fdc7c;
+	--color-mint-500: #3fc46b;
+	--color-mint-600: #23a55a;
+	--color-dark-900: #111214;
+	--color-dark-800: #1e1f22;
+	--color-dark-700: #2b2d31;
+	--color-dark-600: #383a40;
+	--color-dark-500: #404249;
 }
 
 @source "./main.js";
 @source "./playground.html";
 @source "../app.ts";
-
-/* Dynamically constructed via `bg-${colorClass}` in main.js — not detectable by the scanner. */
-@source inline("bg-blue-400 bg-gray-500 bg-red-500 bg-yellow-400 bg-mint-400");

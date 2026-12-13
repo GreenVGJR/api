@@ -6972,7 +6972,7 @@ export const DiscordTiktokFeed = async function DiscordTiktokFeed(token: string,
 	if (!feed || !feed.data) return { error: "Akamai asking to verify you're not a bot" };
 
 	const item = feed.data;
-	const footerText = "TikTok • " + new Date(Number(item.create_time) * 1000).toLocaleString() + " • ❤️ " + formatAbbreviatedNumber(item.statistics.digg_count) + " 👁️ " + formatAbbreviatedNumber(item.statistics.play_count) + " 💬 " + formatAbbreviatedNumber(item.statistics.comment_count);
+	const footerText = "TikTok | " + new Date(Number(item.create_time) * 1000).toLocaleString() + " | ❤️ " + formatAbbreviatedNumber(item.statistics.digg_count) + " 👁️ " + formatAbbreviatedNumber(item.statistics.play_count) + " 💬 " + formatAbbreviatedNumber(item.statistics.comment_count);
 
 	const embed = {
 		color: 0x000000,
@@ -18583,7 +18583,7 @@ const cleanDescription = (html: any): string | null => {
 	return decodeHTML(html)
 		.replace(/<br\s*\/?>/gi, "\n")
 		.replace(/<\/(p|div|li|tr|h[1-6])>/gi, "\n")
-		.replace(/<li[^>]*>/gi, "• ")
+		.replace(/<li[^>]*>/gi, "| ")
 		.replace(/<[^>]+>/g, "")
 		.replace(/[ \t]+\n/g, "\n")
 		.replace(/\n{3,}/g, "\n\n")

@@ -857,8 +857,8 @@ let playStoreBootstrap: {
 	x: string;
 	expire: number;
 } | null = null;
-let countriesCache: any = null;
-let countriesCachePromise: Promise<void> | null = null;
+let nagerCountriesCache: any[] | null = null;
+let nagerCountriesPromise: Promise<any[] | null> | null = null;
 let googleTtsWiz: {
 	fSid: string;
 	bl: string;
@@ -929,6 +929,82 @@ let konaSummary: any;
 
 let googleImgSpAuth: any = {};
 
+let flickrCloakSessionRef: any = null;
+const flickrCloakSession = (): any => {
+	if (!flickrCloakSessionRef) {
+		flickrCloakSessionRef = new HttpcloakSession({
+			preset: HttpcloakPreset.CHROME_LATEST_WINDOWS,
+			httpVersion: "h2",
+			timeout: 30,
+		});
+	}
+	return flickrCloakSessionRef;
+};
+
+// api.flickr.com answers 502 (text/html) unless the request carries the
+// xb/ccc cookies set by flickr.com - prime the session jar from the
+// homepage first (re-primed once if an early attempt still fails).
+let flickrCookieJar = "";
+const primeFlickrCookies = async (force = false): Promise<string> => {
+	if (flickrCookieJar && !force) return flickrCookieJar;
+	try {
+		const res: any = await flickrCloakSession().get("https://flickr.com/photos/", { headers: { Accept: "text/html" } });
+		const jar: Record<string, string> = {};
+		for (const c of res?.cookies || []) {
+			if (c?.name) jar[c.name] = String(c.value ?? "");
+		}
+		if (!Object.keys(jar).length) {
+			const raw = res?.headers?.["set-cookie"] || res?.headers?.["Set-Cookie"];
+			const joined = normalizeCookies(Array.isArray(raw) ? raw : raw ? [raw] : []);
+			for (const part of joined.split("; ")) {
+				const at = part.indexOf("=");
+				if (at > 0) jar[part.slice(0, at)] = part.slice(at + 1);
+			}
+		}
+		const session: any = flickrCloakSession();
+		for (const [name, value] of Object.entries(jar)) {
+			try {
+				session.setCookie(name, value, { domain: ".flickr.com", path: "/", secure: true, sameSite: "Lax" });
+			} catch {}
+		}
+		if (Object.keys(jar).length)
+			flickrCookieJar = Object.entries(jar)
+				.map(([k, v]) => `${k}=${v}`)
+				.join("; ");
+	} catch {}
+	return flickrCookieJar;
+};
+
+// api.flickr.com intermittently answers 502 (text/html error page) on fresh
+// TLS handshakes and recovers on retry; the pooled cloak session also
+// reuses connections across the search/getInfo/getSizes calls.
+const flickrApiGet = async (url: string): Promise<{ status: number; json: any | null; text: string }> => {
+	let lastStatus = 0;
+	let lastText = "";
+	for (let attempt = 0; attempt < 3; attempt++) {
+		try {
+			const cookie = await primeFlickrCookies(attempt === 1);
+			const res: any = await flickrCloakSession().get(url, { headers: { Accept: "application/json", ...(cookie ? { Cookie: cookie } : {}) } });
+			const status = Number(res?.statusCode ?? res?.status ?? 0);
+			const text = String(res?.text ?? "");
+			lastStatus = status;
+			lastText = text;
+			const ct = String(res?.headers?.["content-type"] || res?.headers?.["Content-Type"] || "");
+			if (status === 403) return { status, json: null, text };
+			if (status === 200 && !ct.includes("text/html") && !text.trimStart().startsWith("<")) {
+				try {
+					return { status, json: JSON.parse(text), text };
+				} catch {}
+			}
+			if (attempt < 2) await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
+		} catch (e) {
+			if (attempt === 2) throw e;
+			await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
+		}
+	}
+	return { status: lastStatus, json: null, text: lastText };
+};
+
 export const Flickr = async function Flickr(que: string, refresh_auth?: boolean, limit_number: number = 10): Promise<any> {
 	if (!que) return null;
 
@@ -937,21 +1013,23 @@ export const Flickr = async function Flickr(que: string, refresh_auth?: boolean,
 	}
 
 	try {
-		const per = await fetch(`https://api.flickr.com/services/rest/?method=flickr.photos.search&api_key=${keyflickr}&format=json&nojsoncallback=1&tags=${encodeURIComponent(que)}&per_page=${limit_number}`, {
-			headers: commonHeaders,
-		});
+		const searchRes = await flickrApiGet(`https://api.flickr.com/services/rest/?method=flickr.photos.search&api_key=${keyflickr}&format=json&nojsoncallback=1&tags=${encodeURIComponent(que)}&per_page=${limit_number}`);
 
-		if (per.status === 403) {
+		if (searchRes.status === 403) {
 			return {
 				error: "Cloudflare Turnstile asking to verify you're not a bot",
 			};
 		}
 
-		if (per.status === 401 && !refresh_auth) {
-			return await Flickr(que, true);
+		if (searchRes.status === 401 && !refresh_auth) {
+			return await Flickr(que, true, limit_number);
 		}
 
-		const pes = await per.json();
+		if (!searchRes.json) {
+			return { error: `Flickr request failed (${searchRes.status})` };
+		}
+
+		const pes = searchRes.json;
 
 		if (!pes?.photos?.photo?.[0]) {
 			return { data: null };
@@ -959,28 +1037,32 @@ export const Flickr = async function Flickr(que: string, refresh_auth?: boolean,
 
 		const listids: string[] = pes.photos.photo.map((a: any) => a.id);
 
-		const [per2, sizesResults] = await Promise.all([
-			fetch(`https://api.flickr.com/services/rest/?method=flickr.photos.getInfo&photo_ids=${listids}&api_key=${keyflickr}&format=json&nojsoncallback=1`, {
-				headers: commonHeaders,
-			}),
+		const [infoRes, sizesResults] = await Promise.all([
+			flickrApiGet(`https://api.flickr.com/services/rest/?method=flickr.photos.getInfo&photo_ids=${listids}&api_key=${keyflickr}&format=json&nojsoncallback=1`),
 			Promise.all(
 				listids.map((id) =>
-					fetch(`https://api.flickr.com/services/rest/?method=flickr.photos.getSizes&photo_id=${id}&api_key=${keyflickr}&format=json&nojsoncallback=1`, {
-						headers: commonHeaders,
-					})
-						.then((r) => r.json())
-						.then((j) => ({ id, sizes: j?.sizes?.size ?? [] })),
+					flickrApiGet(`https://api.flickr.com/services/rest/?method=flickr.photos.getSizes&photo_id=${id}&api_key=${keyflickr}&format=json&nojsoncallback=1`)
+						.then((r) => ({ id, sizes: r.json?.sizes?.size ?? [] }))
+						.catch(() => ({ id, sizes: [] as any[] })),
 				),
 			),
 		]);
 
-		if (per2.status === 403) {
+		if (infoRes.status === 403) {
 			return {
 				error: "Cloudflare Turnstile asking to verify you're not a bot",
 			};
 		}
 
-		const pes2 = await per2.json();
+		if (!infoRes.json) {
+			return { error: `Flickr request failed (${infoRes.status})` };
+		}
+
+		const pes2 = infoRes.json;
+
+		if (!pes2?.photos?.photo) {
+			return { data: null };
+		}
 
 		const sizesMap: Record<string, any[]> = {};
 		for (const { id, sizes } of sizesResults) {
@@ -18923,109 +19005,27 @@ export const DiscordListMemberTags = async (token: string, guildId: string, type
 	}
 };
 
-// Country metadata cache
-async function ensureCountriesCache() {
-	if (countriesCache) return;
-	if (countriesCachePromise) return countriesCachePromise;
-	countriesCachePromise = (async () => {
-		try {
-			const res = await fetch("https://countries.altoal.com/api/v1/metadata.json", { headers: commonHeaders });
-			const json: any = await res.json();
-			countriesCache = json?.countries || null;
-		} catch (e) {
-			console.error("Failed to fetch countries metadata:", e);
+// Country list cache (Nager publishes the list the Holidays API itself uses)
+async function ensureNagerCountries() {
+	if (nagerCountriesCache) return nagerCountriesCache;
+	if (nagerCountriesPromise) return nagerCountriesPromise;
+	nagerCountriesPromise = (async () => {
+		for (const u of ["https://date.nager.at/api/v4/AvailableCountries", "https://date.nager.at/api/v3/AvailableCountries"]) {
+			try {
+				const res = await fetch(u, { headers: commonHeaders });
+				if (!res.ok) continue;
+				const json: any = await res.json().catch(() => null);
+				if (Array.isArray(json)) {
+					nagerCountriesCache = json;
+					break;
+				}
+			} catch {}
 		}
+		if (!nagerCountriesCache) nagerCountriesPromise = null;
+		return nagerCountriesCache;
 	})();
-	return countriesCachePromise;
+	return nagerCountriesPromise;
 }
-
-export const warmupCountriesCache = ensureCountriesCache;
-
-export const CountrySearch = async (query: string) => {
-	if (!query) return { error: "Missing query" };
-	await ensureCountriesCache();
-	if (!countriesCache) return { error: "Failed to load countries data" };
-
-	const lowerQuery = query.toLowerCase();
-	let matchedKey: string | null = null;
-
-	if (countriesCache[lowerQuery]) matchedKey = lowerQuery;
-
-	if (!matchedKey) {
-		for (const [key, country] of Object.entries<any>(countriesCache)) {
-			if (country.name?.toLowerCase() === lowerQuery || country.code?.iso2?.toLowerCase() === lowerQuery || country.code?.iso3?.toLowerCase() === lowerQuery) {
-				matchedKey = key;
-				break;
-			}
-		}
-	}
-
-	if (!matchedKey) {
-		for (const [key, country] of Object.entries<any>(countriesCache)) {
-			if (country.name?.toLowerCase().includes(lowerQuery)) {
-				matchedKey = key;
-				break;
-			}
-		}
-	}
-
-	if (!matchedKey) return { error: "Country not found" };
-
-	const allMatches = [matchedKey];
-	for (const [key, country] of Object.entries<any>(countriesCache)) {
-		if (key !== matchedKey && (country.name?.toLowerCase().includes(lowerQuery) || country.code?.iso2?.toLowerCase().includes(lowerQuery) || country.code?.iso3?.toLowerCase().includes(lowerQuery))) {
-			allMatches.push(key);
-		}
-	}
-
-	const similarNames = allMatches.slice(1).map((key: string) => ({
-		key,
-		name: countriesCache[key]?.name,
-	}));
-
-	try {
-		const res = await fetch(`https://countries.altoal.com/api/v1/name/${encodeURIComponent(matchedKey)}.json`, { headers: commonHeaders });
-		const detail: any = await res.json();
-		const d = detail?.data;
-
-		const altData: Record<string, any> = {};
-		if (d) {
-			const langs = d.people_and_society?.languages?.value?.map((l: any) => l.label) || [];
-			altData.name = d.name;
-			altData.description = d.introduction?.background?.value?.string ?? null;
-			altData.icon = d.identity?.iso?.alpha2 ? `https://flagcdn.com/w320/${d.identity.iso.alpha2.toLowerCase()}.png` : null;
-			altData.area = d.geography?.area?.value?.total?.measurement ?? null;
-			altData.area_unit = d.geography?.area?.value?.total?.unit ?? null;
-			altData.calling_code = d.identity?.communication?.calling_code ?? null;
-			altData.capital = d.government?.capital?.value?.name?.string ?? null;
-			altData.continent = d.identity?.classification?.continent ?? null;
-			altData.cca2 = d.identity?.iso?.alpha2 ?? null;
-			altData.cca3 = d.identity?.iso?.alpha3 ?? null;
-			altData.ccn3 = d.identity?.iso?.numeric ?? null;
-			altData.currency_symbol = d.identity?.currency?.symbol ?? null;
-			altData.currency_name = d.identity?.currency?.name ?? null;
-			altData.sovereign_type = d.identity?.classification?.type ?? null;
-			altData.landlocked = d.identity?.classification?.landlocked ?? null;
-			altData.population = d.people_and_society?.population?.value?.total?.number ?? null;
-			altData.region = d.identity?.classification?.region ?? null;
-			altData.subregion = d.identity?.classification?.subregion ?? null;
-			altData.tld = d.identity?.communication?.tld ?? null;
-			altData.un_member = d.identity?.memberships?.united_nations?.member ?? null;
-			altData.languages = {
-				array: langs,
-				string: langs.join(", "),
-			};
-		}
-
-		return {
-			data: d || null,
-			altData: Object.keys(altData).length > 0 ? altData : null,
-			similarName: similarNames.length > 0 ? similarNames : null,
-		};
-	} catch (e: any) {
-		return { error: e.message || "Failed to fetch country details" };
-	}
-};
 
 export const MealRecipe = async (query: string) => {
 	if (!query) return { error: "Missing query" };
@@ -19182,34 +19182,26 @@ export const holidaysTime = async (query: string, year: string) => {
 
 	if (!year || !/^\d{4}$/.test(year)) return { error: "Missing or invalid year" };
 
-	await ensureCountriesCache();
-	if (!countriesCache) return { error: "Failed to load countries data" };
+	const availableCountries = await ensureNagerCountries();
+	if (!availableCountries) return { error: "Failed to load countries data" };
 
 	const lowerQuery = query.toLowerCase();
 	let countryCode: string | null = null;
-	let countryNameSlug: string | null = null;
+	let countryName: string | null = null;
 
-	for (const [, country] of Object.entries<any>(countriesCache)) {
-		if (country.name?.toLowerCase() === lowerQuery || country.code?.iso2?.toLowerCase() === lowerQuery || country.code?.iso3?.toLowerCase() === lowerQuery) {
-			countryCode = country.code?.iso2;
-			countryNameSlug = country.name
-				?.toLowerCase()
-				.replace(/[^a-z]/g, "-")
-				.replace(/-+/g, "-")
-				.replace(/^-|-$/g, "");
+	for (const country of availableCountries) {
+		if (country.name?.toLowerCase() === lowerQuery || country.countryCode?.toLowerCase() === lowerQuery) {
+			countryCode = country.countryCode;
+			countryName = country.name;
 			break;
 		}
 	}
 
 	if (!countryCode) {
-		for (const [, country] of Object.entries<any>(countriesCache)) {
+		for (const country of availableCountries) {
 			if (country.name?.toLowerCase().includes(lowerQuery)) {
-				countryCode = country.code?.iso2;
-				countryNameSlug = country.name
-					?.toLowerCase()
-					.replace(/[^a-z]/g, "-")
-					.replace(/-+/g, "-")
-					.replace(/^-|-$/g, "");
+				countryCode = country.countryCode;
+				countryName = country.name;
 				break;
 			}
 		}
@@ -19219,7 +19211,7 @@ export const holidaysTime = async (query: string, year: string) => {
 
 	try {
 		const yNum = parseInt(year);
-		const [holidayRes, holidayResNext, countryRes] = await Promise.all([fetch(`https://date.nager.at/api/v4/Holidays/${countryCode.toUpperCase()}/${yNum}`, { headers: commonHeaders }), fetch(`https://date.nager.at/api/v4/Holidays/${countryCode.toUpperCase()}/${yNum + 1}`, { headers: commonHeaders }), fetch(`https://countries.altoal.com/api/v1/name/${countryNameSlug}.json`, { headers: commonHeaders }).catch(() => null)]);
+		const [holidayRes, holidayResNext] = await Promise.all([fetch(`https://date.nager.at/api/v4/Holidays/${countryCode.toUpperCase()}/${yNum}`, { headers: commonHeaders }), fetch(`https://date.nager.at/api/v4/Holidays/${countryCode.toUpperCase()}/${yNum + 1}`, { headers: commonHeaders })]);
 
 		if (holidayRes.status === 204) return { error: "Access restricted" };
 		else if (holidayRes.status !== 200) return { error: await holidayRes.json() };
@@ -19236,25 +19228,11 @@ export const holidaysTime = async (query: string, year: string) => {
 			} catch {}
 		}
 
-		const countryJson = countryRes?.ok ? await countryRes.json().catch(() => null) : null;
-		const identity = countryJson?.data?.identity || null;
-
-		const altData: Record<string, any> | null = identity
+		const altData: Record<string, any> | null = countryCode
 			? {
-					icon: `https://flagcdn.com/w320/${identity.iso?.alpha2?.toLowerCase()}.png`,
-					name: identity.names?.common,
-					official_name: identity.names?.official,
-					native_name: identity.names?.native,
-					cca2: identity.iso?.alpha2,
-					cca3: identity.iso?.alpha3,
-					ccn3: identity.iso?.numeric,
-					type: identity.classification?.type,
-					region: identity.classification?.region,
-					subregion: identity.classification?.subregion,
-					continent: identity.classification?.continent,
-					island_nation: identity.classification?.island_nation,
-					calling_code: identity.communication?.calling_code,
-					tld: identity.communication?.tld,
+					icon: `https://flagcdn.com/w320/${countryCode.toLowerCase()}.png`,
+					name: countryName,
+					cca2: countryCode.toUpperCase(),
 				}
 			: null;
 

@@ -3,7 +3,7 @@ if (window.location.pathname === "/") {
   window.location.replace("/playground");
 }
 
-const DEFAULT_PHRASES = ["Wanna test something?", "Sweet", "Howdy.", "..."];
+const DEFAULT_PHRASES = ["Merry Christmas.", "Be what you comfortable.", "Howdy.", "Hai, wanna test something?", "Ou Shii"];
 const MOD_KEY = /Mac|iPhone|iPad/.test(navigator.userAgent) ? "⌘" : "Ctrl";
 
 function msIcon(name, extraClass = "") {
@@ -26,7 +26,7 @@ function getDefaultResponseHTML() {
       <a href="https://status.vgjr.top" target="_blank" rel="noopener" class="tonal-btn">${msIcon("monitor_heart")}Status</a>
       <a href="https://ko-fi.com/vgjr" target="_blank" rel="noopener" class="tonal-btn">${msIcon("favorite")}Support</a>
     </div>
-    <div class="empty-credit">Frontend by <a href="https://a4itya.xyz" target="_blank" rel="noopener">aditya</a></div>
+    <div class="empty-credit">Front-End by <a href="https://a4itya.xyz" target="_blank" rel="noopener">aditya</a></div>
   </div>`;
 }
 const DEFAULT_RESPONSE_HTML = getDefaultResponseHTML();

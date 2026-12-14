@@ -149,7 +149,6 @@ const API_ROUTES = {
 			["/tools/emoji/kitchen?q1=&q2=&imageOnly=", "string", "string", "boolean"],
 			["/tools/md5?q=", "string"],
 			["/tools/weblookup?url=", "string"],
-			["/tools/country?q=", "string"],
 			["/tools/mealRecipe?q=", "string"],
 			["/tools/holidays?q=&year=", "string", "number"],
 			["/tools/tts?q=&lang=", "string", "string"],

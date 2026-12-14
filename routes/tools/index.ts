@@ -2,7 +2,6 @@
 import chat from "./chat.js";
 import chatHistory from "./chatHistory.js";
 import cloudTts from "./cloudTts.js";
-import country from "./country.js";
 import db from "./db.js";
 import deepseekChat from "./deepseekChat.js";
 import discordCreateRole from "./discordCreateRole.js";
@@ -51,4 +50,4 @@ import translateImage from "./translateImage.js";
 import tts from "./tts.js";
 import weblookup from "./weblookup.js";
 
-export default [chat, chatHistory, cloudTts, country, db, deepseekChat, discordCreateRole, discordInfoApp, discordInfoAutomod, discordInfoChannel, discordInfoClient, discordInfoInvite, discordInfoMember, discordInfoMessage, discordInfoMessages, discordInfoRole, discordInfoServer, discordInfoSticker, discordListChannel, discordListInvite, discordListMember, discordListMemberRole, discordListMemberTags, discordListRole, discordListWebhooks, discordModifyAllChannels, discordModifyAllRoles, discordModifyChannel, discordModifyMember, discordModifyRole, discordModifyServer, discordStream, discordTiktokFeed, discordTts, discordVoice, discordWebhook, dnslookup, duckChat, emoji, emojiKitchen, flux, glmChat, md5, mealRecipe, redditAsk, timeEvents, timezone, translateAmp, translateImage, tts, weblookup] as any[];
+export default [chat, chatHistory, cloudTts, db, deepseekChat, discordCreateRole, discordInfoApp, discordInfoAutomod, discordInfoChannel, discordInfoClient, discordInfoInvite, discordInfoMember, discordInfoMessage, discordInfoMessages, discordInfoRole, discordInfoServer, discordInfoSticker, discordListChannel, discordListInvite, discordListMember, discordListMemberRole, discordListMemberTags, discordListRole, discordListWebhooks, discordModifyAllChannels, discordModifyAllRoles, discordModifyChannel, discordModifyMember, discordModifyRole, discordModifyServer, discordStream, discordTiktokFeed, discordTts, discordVoice, discordWebhook, dnslookup, duckChat, emoji, emojiKitchen, flux, glmChat, md5, mealRecipe, redditAsk, timeEvents, timezone, translateAmp, translateImage, tts, weblookup] as any[];

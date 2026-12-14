@@ -215,7 +215,7 @@ input:focus-visible {
 	transition:
 		background-color 0.2s var(--ease),
 		color 0.2s var(--ease),
-		border-radius 0.4s var(--spring),
+		border-radius 0.4s var(--ease),
 		padding 0.4s var(--spring);
 }
 
@@ -225,7 +225,7 @@ input:focus-visible {
 	transition:
 		background-color 0.2s var(--ease),
 		width 0.4s var(--spring),
-		border-radius 0.4s var(--spring);
+		border-radius 0.4s var(--ease);
 }
 
 .page-link-label {
@@ -481,7 +481,7 @@ input:focus-visible {
 	transition:
 		background-color 0.2s var(--ease),
 		color 0.2s var(--ease),
-		border-radius 0.45s var(--spring),
+		border-radius 0.45s var(--ease),
 		transform 0.45s var(--spring);
 }
 
@@ -674,7 +674,7 @@ input:focus-visible {
 		cursor: pointer;
 		transition:
 			background-color 0.2s var(--ease),
-			border-radius 0.4s var(--spring),
+			border-radius 0.4s var(--ease),
 			transform 0.4s var(--spring);
 	}
 
@@ -778,7 +778,7 @@ input:focus-visible {
 	caret-color: var(--primary);
 	transition:
 		background-color 0.2s var(--ease),
-		border-radius 0.4s var(--spring);
+		border-radius 0.4s var(--ease);
 }
 
 #endpointSearch::placeholder {
@@ -912,7 +912,7 @@ kbd.kbd {
 	transition:
 		background-color 0.15s var(--ease),
 		color 0.15s var(--ease),
-		border-radius 0.4s var(--spring);
+		border-radius 0.4s var(--ease);
 }
 
 .endpoint-item .ep-base {
@@ -972,7 +972,7 @@ kbd.kbd {
 	cursor: pointer;
 	transition:
 		background-color 0.2s var(--ease),
-		border-radius 0.4s var(--spring),
+		border-radius 0.4s var(--ease),
 		transform 0.4s var(--spring);
 }
 
@@ -1168,7 +1168,7 @@ kbd.kbd {
 	transition:
 		background-color 0.2s var(--ease),
 		color 0.2s var(--ease),
-		border-radius 0.4s var(--spring);
+		border-radius 0.4s var(--ease);
 }
 
 @media (hover: hover) {
@@ -1208,7 +1208,7 @@ kbd.kbd {
 	transition:
 		background-color 0.2s var(--ease),
 		opacity 0.2s var(--ease),
-		border-radius 0.5s var(--spring),
+		border-radius 0.5s var(--ease),
 		transform 0.5s var(--spring);
 }
 
@@ -1560,7 +1560,7 @@ kbd.kbd {
 	transition:
 		background-color 0.2s var(--ease),
 		color 0.2s var(--ease),
-		border-radius 0.4s var(--spring);
+		border-radius 0.4s var(--ease);
 }
 
 .param-enum-multi-option.checked .param-enum-check {
@@ -1663,7 +1663,7 @@ kbd.kbd {
 	transition:
 		background-color 0.2s var(--ease),
 		color 0.2s var(--ease),
-		border-radius 0.4s var(--spring);
+		border-radius 0.4s var(--ease);
 }
 
 .action-btn .msr {
@@ -2191,7 +2191,7 @@ audio.response-media {
 	border-radius: 24px;
 	background: var(--surface-2);
 	scroll-margin-top: 16px;
-	transition: border-radius 0.4s var(--spring);
+	transition: border-radius 0.4s var(--ease);
 }
 
 .legal-item:first-child {

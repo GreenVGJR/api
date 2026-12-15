@@ -1,4 +1,5 @@
 import { type Context } from "hono";
+import { fetchWithFastlyChallenge, isFastlyBlockedPage } from "./fastlyChallenge.js";
 import { normalizeCookies, youtubeVisitorKey, googleAuthKey, giphyKey, flickrKey, flickrCookies, soundcloudKey, spotifyKey, spotifyKeyToken, mackOauth, tidalKeysToken, deezerKeys, imgurKey, crunchyKey, saweriaBuildKey, keytidal, keytidalopen, setKeyTidal, instagramSession, twitterKey, twitterObj, refreshRedditAuth, syncRedditCookies, qqSession, tiktokSessions, devianKey, magnificKey, solveMagnificPow, fetchMagnificChallenge, qcq_6uj, shazamSession, bat_2uw, hwo_6qi, getStartpageAuth, invalidateStartpageAuth, DATADOME_UA, fetchWithDatadome } from "./authRequest.js";
 import { DISCORD_APPLICATION_INTEGRATION_TYPES, DISCORD_PERMISSIONS, PERMISSION_KEYS, DISCORD_CHANNEL_TYPES, DISCORD_STICKER_MAX_BYTES, DISCORD_STICKER_MAX_CONVERT_INPUT_BYTES, DISCORD_STICKER_MIME_TO_EXT, DISCORD_STICKER_CONVERT_MIME_TO_PNG, DISCORD_STICKER_CONVERT_EXT_TO_PNG, DISCORD_STICKER_EXT_TO_MIME, DISCORD_AUTOMOD_TRIGGER_TYPES, DISCORD_AUTOMOD_EVENT_TYPES, DISCORD_AUTOMOD_ACTION_TYPES, DISCORD_AUTOMOD_PRESET_TYPES, GOOGLE_TTS_REGION, resolveFlags, resolveApplicationFlags, listcodes } from "./types/index.js";
 
@@ -17767,8 +17768,30 @@ export const LastfmProfile = async function LastfmProfile(query: string) {
 		return d.startsWith("http") ? d : "https://www.last.fm" + d;
 	};
 	const sizedImage = (u: string | null) => (u ? decodeHTML(u).replace(/\/i\/u\/[^/]+\//, "/i/u/avatar0s/") : u);
+	const fastlyFetch = async (url: string): Promise<{ status: number; text: string } | null> =>
+		await fetchWithFastlyChallenge({
+			origin: "https://www.last.fm",
+			url,
+			userAgent: headers["User-Agent"],
+			headers: {
+				Accept: headers.Accept,
+				"Accept-Language": headers["Accept-Language"],
+				"Sec-Fetch-Dest": "document",
+				"Sec-Fetch-Mode": "navigate",
+				"Sec-Fetch-Site": "none",
+				"Sec-Fetch-User": "?1",
+				"Upgrade-Insecure-Requests": "1",
+			},
+			warmupPath: "/pro",
+			triggerPath: "/join",
+			cacheKey: "lastfm",
+		});
 	const fetchText = async (url: string): Promise<{ status: number; text: string }> => {
-		let last = { status: 0, text: "" };
+		const viaFastly = await fastlyFetch(url);
+		if (viaFastly && viaFastly.status === 200 && !isFastlyBlockedPage(viaFastly.status, viaFastly.text) && !viaFastly.text.includes("Last.fm - Rate Limited")) {
+			return viaFastly;
+		}
+		let last = viaFastly || { status: 0, text: "" };
 		for (let attempt = 0; attempt < 3; attempt++) {
 			const session = new HttpcloakSession({
 				preset: HttpcloakPreset.CHROME_LATEST_WINDOWS,

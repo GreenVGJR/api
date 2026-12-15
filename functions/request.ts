@@ -1,5 +1,5 @@
 import { type Context } from "hono";
-import { normalizeCookies, youtubeVisitorKey, googleAuthKey, giphyKey, flickrKey, soundcloudKey, spotifyKey, spotifyKeyToken, mackOauth, tidalKeysToken, deezerKeys, imgurKey, crunchyKey, saweriaBuildKey, keytidal, keytidalopen, setKeyTidal, instagramSession, twitterKey, twitterObj, refreshRedditAuth, syncRedditCookies, qqSession, tiktokSessions, devianKey, magnificKey, solveMagnificPow, fetchMagnificChallenge, qcq_6uj, shazamSession, bat_2uw, hwo_6qi, getStartpageAuth, invalidateStartpageAuth, DATADOME_UA, fetchWithDatadome } from "./authRequest.js";
+import { normalizeCookies, youtubeVisitorKey, googleAuthKey, giphyKey, flickrKey, flickrCookies, soundcloudKey, spotifyKey, spotifyKeyToken, mackOauth, tidalKeysToken, deezerKeys, imgurKey, crunchyKey, saweriaBuildKey, keytidal, keytidalopen, setKeyTidal, instagramSession, twitterKey, twitterObj, refreshRedditAuth, syncRedditCookies, qqSession, tiktokSessions, devianKey, magnificKey, solveMagnificPow, fetchMagnificChallenge, qcq_6uj, shazamSession, bat_2uw, hwo_6qi, getStartpageAuth, invalidateStartpageAuth, DATADOME_UA, fetchWithDatadome } from "./authRequest.js";
 import { DISCORD_APPLICATION_INTEGRATION_TYPES, DISCORD_PERMISSIONS, PERMISSION_KEYS, DISCORD_CHANNEL_TYPES, DISCORD_STICKER_MAX_BYTES, DISCORD_STICKER_MAX_CONVERT_INPUT_BYTES, DISCORD_STICKER_MIME_TO_EXT, DISCORD_STICKER_CONVERT_MIME_TO_PNG, DISCORD_STICKER_CONVERT_EXT_TO_PNG, DISCORD_STICKER_EXT_TO_MIME, DISCORD_AUTOMOD_TRIGGER_TYPES, DISCORD_AUTOMOD_EVENT_TYPES, DISCORD_AUTOMOD_ACTION_TYPES, DISCORD_AUTOMOD_PRESET_TYPES, GOOGLE_TTS_REGION, resolveFlags, resolveApplicationFlags, listcodes } from "./types/index.js";
 
 import { browserRequest } from "./browserRequest.js";
@@ -947,6 +947,32 @@ const flickrCloakSession = (): any => {
 let flickrCookieJar = "";
 const primeFlickrCookies = async (force = false): Promise<string> => {
 	if (flickrCookieJar && !force) return flickrCookieJar;
+	const seedJar = (jar: Record<string, string>): boolean => {
+		const session: any = flickrCloakSession();
+		for (const [name, value] of Object.entries(jar)) {
+			try {
+				session.setCookie(name, value, { domain: ".flickr.com", path: "/", secure: true, sameSite: "Lax" });
+			} catch {}
+		}
+		return Object.keys(jar).length > 0;
+	};
+	const jarFromCookieString = (cookieString: string): Record<string, string> => {
+		const jar: Record<string, string> = {};
+		for (const part of cookieString.split("; ")) {
+			const at = part.indexOf("=");
+			if (at > 0) jar[part.slice(0, at)] = part.slice(at + 1);
+		}
+		return jar;
+	};
+	// flickrKey() already scraped flickr.com for the api key and stashed
+	// its cookies - seed the session from those first, no extra fetch.
+	if (!force && flickrCookies) {
+		const jar = jarFromCookieString(flickrCookies);
+		if (seedJar(jar)) {
+			flickrCookieJar = flickrCookies;
+			return flickrCookieJar;
+		}
+	}
 	try {
 		const res: any = await flickrCloakSession().get("https://flickr.com/photos/", { headers: { Accept: "text/html" } });
 		const jar: Record<string, string> = {};
@@ -955,19 +981,9 @@ const primeFlickrCookies = async (force = false): Promise<string> => {
 		}
 		if (!Object.keys(jar).length) {
 			const raw = res?.headers?.["set-cookie"] || res?.headers?.["Set-Cookie"];
-			const joined = normalizeCookies(Array.isArray(raw) ? raw : raw ? [raw] : []);
-			for (const part of joined.split("; ")) {
-				const at = part.indexOf("=");
-				if (at > 0) jar[part.slice(0, at)] = part.slice(at + 1);
-			}
+			Object.assign(jar, jarFromCookieString(normalizeCookies(Array.isArray(raw) ? raw : raw ? [raw] : [])));
 		}
-		const session: any = flickrCloakSession();
-		for (const [name, value] of Object.entries(jar)) {
-			try {
-				session.setCookie(name, value, { domain: ".flickr.com", path: "/", secure: true, sameSite: "Lax" });
-			} catch {}
-		}
-		if (Object.keys(jar).length)
+		if (seedJar(jar))
 			flickrCookieJar = Object.entries(jar)
 				.map(([k, v]) => `${k}=${v}`)
 				.join("; ");

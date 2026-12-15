@@ -20,6 +20,7 @@ export const twitterObj: Record<string, any> = {};
 
 export let keytidal: string | undefined = "txNoH4kkV41MfH25";
 export const keytidalopen: string = "txNoH4kkV41MfH25";
+export let flickrCookies = "";
 export function setKeyTidal(val: string | undefined) {
 	keytidal = val;
 }
@@ -118,6 +119,9 @@ export const flickrKey = async function flickrKey() {
 				...commonHeaders,
 			},
 		});
+		const rawCookies = typeof (res.headers as any).getSetCookie === "function" ? (res.headers as any).getSetCookie() : res.headers.get("set-cookie");
+		const joinedCookies = normalizeCookies(Array.isArray(rawCookies) ? rawCookies : rawCookies ? [rawCookies] : []);
+		if (joinedCookies) flickrCookies = joinedCookies;
 		const text = await res.text();
 		return text.split("flickr.api.site_key =")[1].split('"')[1];
 	} catch {

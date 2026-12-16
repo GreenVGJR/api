@@ -537,6 +537,77 @@ export const syncRedditCookies = (res: any, current: string): string => {
 	}
 };
 
+export const refreshPinterestAuth = async (): Promise<any> => {
+	try {
+		const jar = new Map<string, string>();
+		const collect = (res: any) => {
+			const raw = res.headers.getSetCookie ? res.headers.getSetCookie() : [res.headers.get("set-cookie")].filter(Boolean);
+			for (const c of raw) {
+				const m = /^([^=]+)=([^;]*)/.exec(c);
+				if (m) jar.set(m[1].trim(), m[2]);
+			}
+		};
+		const jarStr = () => [...jar].map(([k, v]) => `${k}=${v}`).join("; ");
+		const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+		for (const targetUrl of ["https://www.pinterest.com/", "https://id.pinterest.com/"]) {
+			for (let attempt = 0; attempt < 3; attempt++) {
+				try {
+					const response = await fetch(targetUrl, {
+						headers: {
+							...commonHeaders,
+							...(jar.size ? { Cookie: jarStr() } : {}),
+						},
+						redirect: "manual",
+					});
+					collect(response);
+					if (response.status === 200 || response.status === 301 || response.status === 302) {
+						await response.text().catch(() => null);
+						break;
+					}
+					if (attempt < 2) await sleep(800);
+				} catch {
+					break;
+				}
+			}
+		}
+		if (process.env.PINTER_SESSION) jar.set("_pinterest_sess", process.env.PINTER_SESSION);
+		return jarStr() || null;
+	} catch {
+		return null;
+	}
+};
+
+export const syncPinterestCookies = (res: any, current: string): string => {
+	try {
+		const getAll = res?.headers?.getSetCookie;
+		if (typeof getAll !== "function") return current || "";
+		const raw: string[] = getAll.call(res.headers) || [];
+		if (!raw.length) return current || "";
+		const jar = new Map<string, string>();
+		for (const part of String(current || "").split(";")) {
+			const m = /^([^=]+)=([\s\S]*)$/.exec(part.trim());
+			if (m && m[1]) jar.set(m[1].trim(), m[2]);
+		}
+		let changed = false;
+		for (const c of raw) {
+			const m = /^([^=]+)=([^;]*)/.exec(c);
+			if (!m || !m[1]) continue;
+			const name = m[1].trim();
+			if (/^(path|domain|expires|max-age|samesite|secure|httponly)$/i.test(name)) continue;
+			if (m[2] === "") {
+				if (jar.delete(name)) changed = true;
+			} else if (jar.get(name) !== m[2]) {
+				jar.set(name, m[2]);
+				changed = true;
+			}
+		}
+		if (!changed) return current || "";
+		return [...jar].map(([k, v]) => `${k}=${v}`).join("; ");
+	} catch {
+		return current;
+	}
+};
+
 export async function tiktokSessions(): Promise<{
 	cookie: string;
 	device_id: string;

@@ -2146,7 +2146,7 @@ function renderParams() {
 
   scheduleRestoreResponseArea();
 
-  if (currentParams.length > 0 && window.innerWidth >= 768) {
+  if (currentParams.length > 0) {
     paramsChevron.classList.add("rotated");
     paramsOpen = true;
     updateParamsBodyHeight();
@@ -2814,7 +2814,7 @@ function updateParamHighlight() {
       );
       if (input) {
         input.classList.add("highlight-active");
-        if (!paramsOpen && window.innerWidth >= 768) {
+        if (!paramsOpen) {
           paramsToggle.click();
         }
       }

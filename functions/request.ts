@@ -1,6 +1,6 @@
 import { type Context } from "hono";
 import { fetchWithFastlyChallenge, isFastlyBlockedPage } from "./fastlyChallenge.js";
-import { normalizeCookies, youtubeVisitorKey, googleAuthKey, giphyKey, flickrKey, flickrCookies, soundcloudKey, spotifyKey, spotifyKeyToken, mackOauth, tidalKeysToken, deezerKeys, imgurKey, crunchyKey, saweriaBuildKey, keytidal, keytidalopen, setKeyTidal, instagramSession, twitterKey, twitterObj, refreshRedditAuth, syncRedditCookies, qqSession, tiktokSessions, devianKey, magnificKey, solveMagnificPow, fetchMagnificChallenge, qcq_6uj, shazamSession, bat_2uw, hwo_6qi, getStartpageAuth, invalidateStartpageAuth, DATADOME_UA, fetchWithDatadome } from "./authRequest.js";
+import { normalizeCookies, youtubeVisitorKey, googleAuthKey, giphyKey, flickrKey, flickrCookies, soundcloudKey, spotifyKey, spotifyKeyToken, mackOauth, tidalKeysToken, deezerKeys, imgurKey, crunchyKey, saweriaBuildKey, keytidal, keytidalopen, setKeyTidal, instagramSession, twitterKey, twitterObj, refreshRedditAuth, syncRedditCookies, refreshPinterestAuth, syncPinterestCookies, qqSession, tiktokSessions, devianKey, magnificKey, solveMagnificPow, fetchMagnificChallenge, qcq_6uj, shazamSession, bat_2uw, hwo_6qi, getStartpageAuth, invalidateStartpageAuth, DATADOME_UA, fetchWithDatadome } from "./authRequest.js";
 import { DISCORD_APPLICATION_INTEGRATION_TYPES, DISCORD_PERMISSIONS, PERMISSION_KEYS, DISCORD_CHANNEL_TYPES, DISCORD_STICKER_MAX_BYTES, DISCORD_STICKER_MAX_CONVERT_INPUT_BYTES, DISCORD_STICKER_MIME_TO_EXT, DISCORD_STICKER_CONVERT_MIME_TO_PNG, DISCORD_STICKER_CONVERT_EXT_TO_PNG, DISCORD_STICKER_EXT_TO_MIME, DISCORD_AUTOMOD_TRIGGER_TYPES, DISCORD_AUTOMOD_EVENT_TYPES, DISCORD_AUTOMOD_ACTION_TYPES, DISCORD_AUTOMOD_PRESET_TYPES, GOOGLE_TTS_REGION, resolveFlags, resolveApplicationFlags, listcodes } from "./types/index.js";
 
 import { browserRequest } from "./browserRequest.js";
@@ -32,6 +32,8 @@ declare global {
 }
 
 const getRandomInt = (min: number, max: number) => Math.floor(Math.random() * (max - min + 1)) + min;
+
+let pinterestCookies = "";
 
 export let keyYoutubeVisitor: {
 	visitor_data: string;
@@ -2347,6 +2349,61 @@ export const Deezer = async function Deezer(que: string, limits: number = 1) {
 		});
 		const res: any = await pull.json();
 		return { data: res?.data || null };
+	} catch {
+		return null;
+	}
+};
+
+export const DeezerWeb = async function DeezerWeb(que: string) {
+	if (!que) return null;
+	try {
+		const pull = await fetch(`https://www.deezer.com/search/${encodeURIComponent(que)}`, {
+			headers: commonHeaders,
+		});
+		const html = await pull.text();
+		const marker = html.match(/"TRACK"\s*:\s*\{\s*"data"\s*:\s*\[/);
+		if (!marker || marker.index === undefined) return { data: [] };
+		const start = html.indexOf("[", marker.index);
+		let depth = 0;
+		let inString = false;
+		let escaped = false;
+		let end = -1;
+		for (let i = start; i < html.length; i++) {
+			const ch = html[i];
+			if (inString) {
+				if (escaped) escaped = false;
+				else if (ch === "\\") escaped = true;
+				else if (ch === '"') inString = false;
+				continue;
+			}
+			if (ch === '"') inString = true;
+			else if (ch === "[" || ch === "{") depth++;
+			else if (ch === "]" || ch === "}") {
+				depth--;
+				if (depth === 0) {
+					end = i + 1;
+					break;
+				}
+			}
+		}
+		if (end < 0) return { data: [] };
+		const tracks: any = JSON.parse(html.slice(start, end));
+		if (!Array.isArray(tracks)) return { data: [] };
+		return {
+			data: tracks.map((t: any) => ({
+				id: t?.SNG_ID ? Number(t.SNG_ID) : null,
+				title: t?.SNG_TITLE || null,
+				artist: t?.ART_NAME || null,
+				artistId: t?.ART_ID ? Number(t.ART_ID) : null,
+				artistUrl: t?.ART_ID ? `https://www.deezer.com/artist/${t.ART_ID}` : null,
+				album: t?.ALB_TITLE || null,
+				albumId: t?.ALB_ID ? Number(t.ALB_ID) : null,
+				duration: t?.DURATION ? Number(t.DURATION) : null,
+				rank: t?.RANK_SNG ? Number(t.RANK_SNG) : null,
+				image: t?.ALB_PICTURE ? `https://cdn-images.dzcdn.net/images/cover/${t.ALB_PICTURE}/500x500-000000-80-0-0.jpg` : null,
+				url: t?.SNG_ID ? `https://www.deezer.com/track/${t.SNG_ID}` : null,
+			})),
+		};
 	} catch {
 		return null;
 	}
@@ -5043,16 +5100,28 @@ export const pinterest = async function pinterest(que: string, type: string = "a
 	let fallbackCount = 0;
 	try {
 		const isVideo = type === "video";
-		const headers = {
-			...commonHeaders,
-			Referer: "https://www.pinterest.com/",
-			"Sec-Fetch-Dest": "empty",
-			"Sec-Fetch-Mode": "cors",
-			"Sec-Fetch-Site": "same-origin",
-			"X-Pinterest-PWS-Handler": "www/index.js",
-			"X-Pinterest-Source-Url": "/",
-			"X-Requested-With": "XMLHttpRequest",
+		if (!pinterestCookies) pinterestCookies = (await refreshPinterestAuth()) || "";
+		const buildHeaders = () => {
+			const csrf = pinterestCookies
+				.split(";")
+				.map((part) => part.trim())
+				.find((part) => part.startsWith("csrftoken="))
+				?.slice("csrftoken=".length);
+			return {
+				...commonHeaders,
+				Referer: "https://www.pinterest.com/",
+				"Sec-Fetch-Dest": "empty",
+				"Sec-Fetch-Mode": "cors",
+				"Sec-Fetch-Site": "same-origin",
+				"X-Pinterest-PWS-Handler": "www/index.js",
+				"X-Pinterest-Source-Url": "/",
+				"X-Requested-With": "XMLHttpRequest",
+				...(pinterestCookies ? { Cookie: pinterestCookies } : {}),
+				...(csrf ? { "X-CSRFToken": csrf } : {}),
+			};
 		};
+		let headers = buildHeaders();
+		let retriedPinterestAuth = false;
 
 		const ratioFilter = (r: any): boolean => {
 			if (ratio === "all") return true;
@@ -5108,8 +5177,22 @@ export const pinterest = async function pinterest(que: string, type: string = "a
 				},
 				context: {},
 			};
-			const req = await fetch(`https://www.pinterest.com/resource/BaseSearchResource/get/?source_url=${encodeURIComponent(sourceUrl)}&data=${encodeURIComponent(JSON.stringify(feat))}`, { headers });
-			return buildResults(await req.json());
+			for (let attempt = 0; attempt < 2; attempt++) {
+				const req = await fetch(`https://www.pinterest.com/resource/BaseSearchResource/get/?source_url=${encodeURIComponent(sourceUrl)}&data=${encodeURIComponent(JSON.stringify(feat))}`, { headers });
+				pinterestCookies = syncPinterestCookies(req, pinterestCookies);
+				if (req.status === 403) {
+					if (!retriedPinterestAuth) {
+						retriedPinterestAuth = true;
+						pinterestCookies = (await refreshPinterestAuth()) || "";
+						headers = buildHeaders();
+						continue;
+					}
+					return { error: "This network has been flagged and require to login" };
+				}
+				headers = buildHeaders();
+				return buildResults(await req.json());
+			}
+			return { error: "This network has been flagged and require to login" };
 		};
 
 		let result = await search(que, `/search/pins/?q=${encodeURIComponent(que)}`, false);
@@ -5130,6 +5213,8 @@ export const pinterest = async function pinterest(que: string, type: string = "a
 					context: {},
 				};
 				const acReq = await fetch(`https://www.pinterest.com/resource/AdvancedTypeaheadResource/get/?source_url=/&data=${encodeURIComponent(JSON.stringify(acData))}`, { headers });
+				pinterestCookies = syncPinterestCookies(acReq, pinterestCookies);
+				headers = buildHeaders();
 				const acRes: any = await acReq.json();
 				const items = acRes?.resource_response?.data?.items || [];
 				const queryItems = items.filter((k: any) => k?.type === "query" && typeof k?.query === "string");
@@ -5161,16 +5246,28 @@ export const pinterestExplore = async function pinterestExplore(que: string, rat
 	if (!que) return null;
 	let fallbackCount = 0;
 	try {
-		const headers = {
-			...commonHeaders,
-			Referer: "https://www.pinterest.com/",
-			"Sec-Fetch-Dest": "empty",
-			"Sec-Fetch-Mode": "cors",
-			"Sec-Fetch-Site": "same-origin",
-			"X-Pinterest-PWS-Handler": "www/[scope].js",
-			"X-Pinterest-Source-Url": "/search/boards/",
-			"X-Requested-With": "XMLHttpRequest",
+		if (!pinterestCookies) pinterestCookies = (await refreshPinterestAuth()) || "";
+		const buildHeaders = () => {
+			const csrf = pinterestCookies
+				.split(";")
+				.map((part) => part.trim())
+				.find((part) => part.startsWith("csrftoken="))
+				?.slice("csrftoken=".length);
+			return {
+				...commonHeaders,
+				Referer: "https://www.pinterest.com/",
+				"Sec-Fetch-Dest": "empty",
+				"Sec-Fetch-Mode": "cors",
+				"Sec-Fetch-Site": "same-origin",
+				"X-Pinterest-PWS-Handler": "www/[scope].js",
+				"X-Pinterest-Source-Url": "/search/boards/",
+				"X-Requested-With": "XMLHttpRequest",
+				...(pinterestCookies ? { Cookie: pinterestCookies } : {}),
+				...(csrf ? { "X-CSRFToken": csrf } : {}),
+			};
 		};
+		let headers = buildHeaders();
+		let retriedPinterestAuth = false;
 
 		let activeRatio = ratio;
 		const ratioFilter = (r: any): boolean => {
@@ -5209,8 +5306,22 @@ export const pinterestExplore = async function pinterestExplore(que: string, rat
 				gated: null,
 				rs: "direct_navigation",
 			};
-			const req = await fetch(`https://id.pinterest.com/resource/BaseSearchResource/get/?source_url=${encodeURIComponent(sourceUrl)}&data=${encodeURIComponent(JSON.stringify({ options, context: {} }))}&_=${Date.now()}`, { headers });
-			return buildResults(await req.json());
+			for (let attempt = 0; attempt < 2; attempt++) {
+				const req = await fetch(`https://id.pinterest.com/resource/BaseSearchResource/get/?source_url=${encodeURIComponent(sourceUrl)}&data=${encodeURIComponent(JSON.stringify({ options, context: {} }))}&_=${Date.now()}`, { headers });
+				pinterestCookies = syncPinterestCookies(req, pinterestCookies);
+				if (req.status === 403) {
+					if (!retriedPinterestAuth) {
+						retriedPinterestAuth = true;
+						pinterestCookies = (await refreshPinterestAuth()) || "";
+						headers = buildHeaders();
+						continue;
+					}
+					return { error: "This network has been flagged and require to login" };
+				}
+				headers = buildHeaders();
+				return buildResults(await req.json());
+			}
+			return { error: "This network has been flagged and require to login" };
 		};
 
 		const boardsUrl = (q: string) => `/search/boards/?filter_location=1&q=${encodeURIComponent(q)}`;
@@ -5238,6 +5349,8 @@ export const pinterestExplore = async function pinterestExplore(que: string, rat
 					context: {},
 				};
 				const acReq = await fetch(`https://id.pinterest.com/resource/AdvancedTypeaheadResource/get/?source_url=/&data=${encodeURIComponent(JSON.stringify(acData))}`, { headers });
+				pinterestCookies = syncPinterestCookies(acReq, pinterestCookies);
+				headers = buildHeaders();
 				const acRes: any = await acReq.json();
 				const items = acRes?.resource_response?.data?.items || [];
 				const queryItems = items.filter((k: any) => k?.type === "query" && typeof k?.query === "string");
@@ -5263,6 +5376,59 @@ export const infoPinterest = async function infoPinterest(que: string) {
 	try {
 		const test = new URL(que);
 		if (!test.host.includes("pinterest.") && !test.host.includes("pin.it")) return null;
+
+		// Primary source for pin URLs: the widgets/Pidgets embed endpoint.
+		const directPinId = que.match(/\/pin\/(\d+)/)?.[1];
+		if (directPinId) {
+			try {
+				const widgetRes = await fetch(`https://widgets.pinterest.com/v3/pidgets/pins/info/?pin_ids=${directPinId}`, {
+					headers: { ...commonHeaders, Referer: "https://www.pinterest.com/" },
+				});
+				const widgetJson: any = await widgetRes.json().catch(() => null);
+				const pin = widgetJson?.data?.[0];
+				if (pin) return { data: [{ api_query: { endpoint_name: "v3_pin_info", pin_id: directPinId }, data: pin }] };
+			} catch {}
+		}
+
+		// Primary source for board/profile URLs: widgets/Pidgets pins endpoints.
+		if (test.host.includes("pinterest.")) {
+			const segments = test.pathname
+				.split("/")
+				.filter(Boolean)
+				.map((s) => {
+					try {
+						return decodeURIComponent(s);
+					} catch {
+						return s;
+					}
+				});
+			const reserved = new Set(["pin", "search", "ideas", "login", "signup", "explore", "topics", "settings", "account", "business", "home", "following", "notifications", "messages", "boards", "pins"]);
+			const [seg0, seg1] = segments;
+			const isBoard = seg0 && seg1 && !reserved.has(seg0.toLowerCase()) && !reserved.has(seg1.toLowerCase());
+			const widgetPath = isBoard ? `/v3/pidgets/boards/${encodeURIComponent(seg0)}/${encodeURIComponent(seg1)}/pins/` : seg0 && segments.length === 1 && !reserved.has(seg0.toLowerCase()) ? `/v3/pidgets/users/${encodeURIComponent(seg0)}/pins/` : null;
+			if (widgetPath && seg0) {
+				try {
+					const widgetRes = await fetch(`https://widgets.pinterest.com${widgetPath}`, {
+						headers: { ...commonHeaders, Referer: "https://www.pinterest.com/" },
+					});
+					const widgetJson: any = await widgetRes.json().catch(() => null);
+					if (Array.isArray(widgetJson?.data?.pins) && widgetJson.data.pins.length > 0) {
+						return {
+							data: [
+								{
+									api_query: {
+										endpoint_name: widgetJson.endpoint_name || (isBoard ? "v3_pidget_get_board_pins" : "v3_pidget_get_user_pins"),
+										username: seg0,
+										...(isBoard ? { board: seg1 } : {}),
+									},
+									data: widgetJson.data,
+								},
+							],
+						};
+					}
+				} catch {}
+			}
+		}
 
 		const res = await fetch(que, {
 			headers: commonHeaders,
@@ -5295,6 +5461,20 @@ export const infoPinterest = async function infoPinterest(que: string) {
 						});
 					}
 				} catch (e) {}
+			}
+		}
+
+		if (data.length === 0) {
+			const pinId = (res.url || que).match(/\/pin\/(\d+)/)?.[1];
+			if (pinId) {
+				try {
+					const widgetRes = await fetch(`https://widgets.pinterest.com/v3/pidgets/pins/info/?pin_ids=${pinId}`, {
+						headers: { ...commonHeaders, Referer: "https://www.pinterest.com/" },
+					});
+					const widgetJson: any = await widgetRes.json().catch(() => null);
+					const pin = widgetJson?.data?.[0];
+					if (pin) return { data: [{ api_query: { endpoint_name: "v3_pin_info", pin_id: pinId }, data: pin }] };
+				} catch {}
 			}
 		}
 
@@ -14397,7 +14577,7 @@ export const IMDB = async (query: string): Promise<any> => {
 		};
 		const exter: any = {
 			persistedQuery: {
-				sha256Hash: "600c8ca2deb61df89fced826818a7b5bdfc5539c39402a8bd285221aedbfa99a",
+				sha256Hash: "81239879cc7b0b64a327710424325a7c94d418ea69028c1ca67ce0378d9fd73f",
 				version: 1,
 			},
 		};
@@ -14407,6 +14587,7 @@ export const IMDB = async (query: string): Promise<any> => {
 				Referer: "https://www.imdb.com/",
 				Accept: "application/json",
 				"Content-Type": "application/json",
+				"x-imdb-client-name": "imdb-web-next-localized",
 			},
 		});
 

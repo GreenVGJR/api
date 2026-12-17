@@ -1630,6 +1630,10 @@ kbd.kbd {
 	color: var(--text-dim);
 }
 
+#uptimeGroup.hidden {
+	display: none;
+}
+
 #uptimeGroup .msr {
 	font-size: 15px;
 }

@@ -537,7 +537,7 @@ export const syncRedditCookies = (res: any, current: string): string => {
 	}
 };
 
-export const refreshPinterestAuth = async (): Promise<any> => {
+export const refreshPinterestAuth = async (useSessionCookie: boolean = true): Promise<any> => {
 	try {
 		const jar = new Map<string, string>();
 		const collect = (res: any) => {
@@ -570,7 +570,7 @@ export const refreshPinterestAuth = async (): Promise<any> => {
 				}
 			}
 		}
-		if (process.env.PINTER_SESSION) jar.set("_pinterest_sess", process.env.PINTER_SESSION);
+		if (useSessionCookie && process.env.PINTER_SESSION) jar.set("_pinterest_sess", process.env.PINTER_SESSION);
 		return jarStr() || null;
 	} catch {
 		return null;

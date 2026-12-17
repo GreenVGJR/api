@@ -130,7 +130,7 @@ const initSPA = () => {
                     <span id="responseTitleNext" class="absolute inset-0 flex items-center" style="display:none"></span>
                     <span id="statusSizer" class="invisible" aria-hidden="true"></span>
                   </span>
-                  <span id="uptimeGroup" class="invisible">${msIcon("schedule")}<span class="uptime-clip"><span id="uptimeDisplay"></span></span></span>
+                  <span id="uptimeGroup" class="hidden">${msIcon("schedule")}<span class="uptime-clip"><span id="uptimeDisplay"></span></span></span>
                 </span>
                 <div id="responseActions" class="response-actions">
                   <button id="clearResponseBtn" type="button" class="action-btn is-danger" title="Clear response">${msIcon("delete_sweep")}<span>Clear</span></button>
@@ -3344,7 +3344,7 @@ function updateUptime() {
 
   if (!uptimeRevealed) {
     uptimeRevealed = true;
-    document.getElementById("uptimeGroup")?.classList.remove("invisible");
+    document.getElementById("uptimeGroup")?.classList.remove("hidden");
     uptimeDisplay.classList.remove("status-slide-in");
     void uptimeDisplay.offsetWidth;
     uptimeDisplay.classList.add("status-slide-in");

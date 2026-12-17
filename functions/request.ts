@@ -5100,9 +5100,10 @@ export const pinterest = async function pinterest(que: string, type: string = "a
 	let fallbackCount = 0;
 	try {
 		const isVideo = type === "video";
-		if (!pinterestCookies) pinterestCookies = (await refreshPinterestAuth()) || "";
-		const buildHeaders = () => {
-			const csrf = pinterestCookies
+		if (!pinterestCookies) pinterestCookies = (await refreshPinterestAuth(false)) || "";
+		let activeCookies = pinterestCookies;
+		const buildHeaders = (cookies: string = activeCookies) => {
+			const csrf = cookies
 				.split(";")
 				.map((part) => part.trim())
 				.find((part) => part.startsWith("csrftoken="))
@@ -5116,7 +5117,7 @@ export const pinterest = async function pinterest(que: string, type: string = "a
 				"X-Pinterest-PWS-Handler": "www/index.js",
 				"X-Pinterest-Source-Url": "/",
 				"X-Requested-With": "XMLHttpRequest",
-				...(pinterestCookies ? { Cookie: pinterestCookies } : {}),
+				...(cookies ? { Cookie: cookies } : {}),
 				...(csrf ? { "X-CSRFToken": csrf } : {}),
 			};
 		};
@@ -5179,17 +5180,18 @@ export const pinterest = async function pinterest(que: string, type: string = "a
 			};
 			for (let attempt = 0; attempt < 2; attempt++) {
 				const req = await fetch(`https://www.pinterest.com/resource/BaseSearchResource/get/?source_url=${encodeURIComponent(sourceUrl)}&data=${encodeURIComponent(JSON.stringify(feat))}`, { headers });
-				pinterestCookies = syncPinterestCookies(req, pinterestCookies);
+				activeCookies = syncPinterestCookies(req, activeCookies);
+				if (!retriedPinterestAuth) pinterestCookies = activeCookies;
 				if (req.status === 403) {
 					if (!retriedPinterestAuth) {
 						retriedPinterestAuth = true;
-						pinterestCookies = (await refreshPinterestAuth()) || "";
-						headers = buildHeaders();
+						activeCookies = (await refreshPinterestAuth()) || activeCookies;
+						headers = buildHeaders(activeCookies);
 						continue;
 					}
 					return { error: "This network has been flagged and require to login" };
 				}
-				headers = buildHeaders();
+				headers = buildHeaders(activeCookies);
 				return buildResults(await req.json());
 			}
 			return { error: "This network has been flagged and require to login" };
@@ -5213,8 +5215,9 @@ export const pinterest = async function pinterest(que: string, type: string = "a
 					context: {},
 				};
 				const acReq = await fetch(`https://www.pinterest.com/resource/AdvancedTypeaheadResource/get/?source_url=/&data=${encodeURIComponent(JSON.stringify(acData))}`, { headers });
-				pinterestCookies = syncPinterestCookies(acReq, pinterestCookies);
-				headers = buildHeaders();
+				activeCookies = syncPinterestCookies(acReq, activeCookies);
+				if (!retriedPinterestAuth) pinterestCookies = activeCookies;
+				headers = buildHeaders(activeCookies);
 				const acRes: any = await acReq.json();
 				const items = acRes?.resource_response?.data?.items || [];
 				const queryItems = items.filter((k: any) => k?.type === "query" && typeof k?.query === "string");
@@ -5246,9 +5249,10 @@ export const pinterestExplore = async function pinterestExplore(que: string, rat
 	if (!que) return null;
 	let fallbackCount = 0;
 	try {
-		if (!pinterestCookies) pinterestCookies = (await refreshPinterestAuth()) || "";
-		const buildHeaders = () => {
-			const csrf = pinterestCookies
+		if (!pinterestCookies) pinterestCookies = (await refreshPinterestAuth(false)) || "";
+		let activeCookies = pinterestCookies;
+		const buildHeaders = (cookies: string = activeCookies) => {
+			const csrf = cookies
 				.split(";")
 				.map((part) => part.trim())
 				.find((part) => part.startsWith("csrftoken="))
@@ -5262,7 +5266,7 @@ export const pinterestExplore = async function pinterestExplore(que: string, rat
 				"X-Pinterest-PWS-Handler": "www/[scope].js",
 				"X-Pinterest-Source-Url": "/search/boards/",
 				"X-Requested-With": "XMLHttpRequest",
-				...(pinterestCookies ? { Cookie: pinterestCookies } : {}),
+				...(cookies ? { Cookie: cookies } : {}),
 				...(csrf ? { "X-CSRFToken": csrf } : {}),
 			};
 		};
@@ -5308,17 +5312,18 @@ export const pinterestExplore = async function pinterestExplore(que: string, rat
 			};
 			for (let attempt = 0; attempt < 2; attempt++) {
 				const req = await fetch(`https://id.pinterest.com/resource/BaseSearchResource/get/?source_url=${encodeURIComponent(sourceUrl)}&data=${encodeURIComponent(JSON.stringify({ options, context: {} }))}&_=${Date.now()}`, { headers });
-				pinterestCookies = syncPinterestCookies(req, pinterestCookies);
+				activeCookies = syncPinterestCookies(req, activeCookies);
+				if (!retriedPinterestAuth) pinterestCookies = activeCookies;
 				if (req.status === 403) {
 					if (!retriedPinterestAuth) {
 						retriedPinterestAuth = true;
-						pinterestCookies = (await refreshPinterestAuth()) || "";
-						headers = buildHeaders();
+						activeCookies = (await refreshPinterestAuth()) || activeCookies;
+						headers = buildHeaders(activeCookies);
 						continue;
 					}
 					return { error: "This network has been flagged and require to login" };
 				}
-				headers = buildHeaders();
+				headers = buildHeaders(activeCookies);
 				return buildResults(await req.json());
 			}
 			return { error: "This network has been flagged and require to login" };
@@ -5349,8 +5354,9 @@ export const pinterestExplore = async function pinterestExplore(que: string, rat
 					context: {},
 				};
 				const acReq = await fetch(`https://id.pinterest.com/resource/AdvancedTypeaheadResource/get/?source_url=/&data=${encodeURIComponent(JSON.stringify(acData))}`, { headers });
-				pinterestCookies = syncPinterestCookies(acReq, pinterestCookies);
-				headers = buildHeaders();
+				activeCookies = syncPinterestCookies(acReq, activeCookies);
+				if (!retriedPinterestAuth) pinterestCookies = activeCookies;
+				headers = buildHeaders(activeCookies);
 				const acRes: any = await acReq.json();
 				const items = acRes?.resource_response?.data?.items || [];
 				const queryItems = items.filter((k: any) => k?.type === "query" && typeof k?.query === "string");
@@ -20532,16 +20538,43 @@ const DUCK_ORIGIN = "https://duck.ai";
 const DUCK_FAIL = "Upstream failed, Duck.ai might block this request";
 const DUCK_RATE_LIMIT = "Duck.ai rate limit reached, try again later";
 let DUCK_STACK = "";
+let DUCK_FE_VERSION = "";
 let duckStackExpire = 0;
-async function getDuckStack(): Promise<string> {
-	if (DUCK_STACK && Date.now() < duckStackExpire) return DUCK_STACK;
-	const res = await fetch("https://duck.ai/", { headers: { "User-Agent": DUCK_UA }, signal: AbortSignal.timeout(5000) });
-	const html = await res.text();
-	const m = /entry\.duckai\.([a-f0-9]+)\.js/.exec(html);
-	if (!m) throw new Error("duck.ai stack not found");
-	DUCK_STACK = `Error\n    at l (https://duck.ai/dist/duckai-dist/entry.duckai.${m[1]}.js:2:2161892)`;
-	duckStackExpire = Date.now() + 3600 * 1000;
-	return DUCK_STACK;
+async function getDuckFeMeta(): Promise<{ stack: string; feVersion: string }> {
+	if (DUCK_STACK && Date.now() < duckStackExpire) return { stack: DUCK_STACK, feVersion: DUCK_FE_VERSION };
+	try {
+		const res = await fetch("https://duck.ai/", { headers: { "User-Agent": DUCK_UA }, signal: AbortSignal.timeout(10000) });
+		if (!res.ok) throw new Error(DUCK_FAIL);
+		const html = await res.text();
+		const entry = html.match(/(?:https:\/\/duck\.ai)?\/dist\/duckai-dist\/entry\.duckai\.[a-z0-9]+\.js/i)?.[0];
+		if (!entry) throw new Error(DUCK_FAIL);
+		const bundleUrl = entry.startsWith("http") ? entry : "https://duck.ai" + entry;
+		const tag = html.match(/data-version-tag="([^"]+)"/)?.[1] || "";
+		const sha = html.match(/data-version-sha="([^"]+)"/)?.[1] || "";
+		const feVersion = tag && sha ? `${tag}-${sha}` : "";
+		let stack = `Error\n    at l (${bundleUrl}:2:2161892)`;
+		try {
+			const bundleRes = await fetch(bundleUrl, { headers: { "User-Agent": DUCK_UA }, signal: AbortSignal.timeout(15000) });
+			if (bundleRes.ok) {
+				const bundleText = await bundleRes.text();
+				const line2 = bundleText.split("\n")[1] || "";
+				const c1m = line2.match(/stack:([A-Za-z_$][\w$]*)\(new Error\)/);
+				const c2i = line2.indexOf('new Error("jsa_evaluation_timeout")');
+				if (c1m && c2i >= 0) {
+					const c1 = (c1m.index ?? 0) + 1 + 6 + c1m[1].length + 5;
+					const c2 = c2i + 1 + 50;
+					stack = `Error\nat c (${bundleUrl}:2:${c1})\nat async ${bundleUrl}:2:${c2}`;
+				}
+			}
+		} catch {}
+		DUCK_STACK = stack;
+		DUCK_FE_VERSION = feVersion;
+		duckStackExpire = Date.now() + 25 * 60 * 1000;
+		return { stack, feVersion };
+	} catch {
+		if (DUCK_STACK) return { stack: DUCK_STACK, feVersion: DUCK_FE_VERSION };
+		throw new Error(DUCK_FAIL);
+	}
 }
 const DUCK_MAX_MS = 90000;
 const DUCK_IDLE_MS = 30000;
@@ -20659,11 +20692,11 @@ async function duckChallenge(): Promise<string> {
 		proto.getBoundingClientRect = () => ({ x: 0, y: 0, width: 120, height: 120, top: 0, left: 0, right: 120, bottom: 120 });
 		win.getComputedStyle = () => ({ getPropertyValue: () => "block" });
 
+		const { stack } = await getDuckFeMeta();
 		const solved = await win.eval(script);
 		if (!solved || !Array.isArray(solved.client_hashes)) throw new Error(DUCK_FAIL);
 
 		const hashes = solved.client_hashes.map((value: unknown) => new Bun.CryptoHasher("sha256").update(String(value), "utf8").digest("base64"));
-		const stack = await getDuckStack();
 		const payload = {
 			...solved,
 			client_hashes: hashes,
@@ -20779,7 +20812,10 @@ async function duckOnce(model: string, prompt: string, turns: ChatTurn[]): Promi
 		duckNext = null;
 		duckCookie = "";
 		duckCookieExpire = 0;
-		throw new Error(type === "ERR_CHALLENGE" ? "ERR_CHALLENGE" : "ERR_CHALLENGE");
+		DUCK_STACK = "";
+		DUCK_FE_VERSION = "";
+		duckStackExpire = 0;
+		throw new Error("ERR_CHALLENGE");
 	}
 	if (res.status !== 200 || !res.body) {
 		const detail = await res.text().catch(() => "");

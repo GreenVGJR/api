@@ -293,8 +293,8 @@ function parseLavalinkHostEntry(entry: string): any | null {
 		port,
 		authorization,
 		secure,
-		retryAmount: 1,
-		retryDelay: 300000,
+		retryAmount: 100,
+		retryDelay: 5000,
 		requestSignalTimeoutMS: 30000,
 	};
 }
@@ -409,6 +409,7 @@ function waitForSpecificNodeConnection(manager: LavalinkManager, nodeId: string,
 		const alreadyHandshaking = !!sock && typeof sock.readyState === "number" && (sock.readyState === 0 || sock.readyState === 1);
 		if (connectNode && !node.connected && !alreadyHandshaking) {
 			try {
+				(node as any).resetReconnectionAttempts?.();
 				node.connect();
 			} catch {}
 		}
@@ -1367,6 +1368,20 @@ export async function getOrCreatePlayer(token: string, log?: (msg: string) => Pr
 			// Log a node error only after every configured node has failed.
 			const failedNodeIds = new Set<string>();
 
+			// Proactive reconnect: idle 24/7 guilds get no new requests to trigger
+			// getOrCreatePlayer sanity reconnect, so retry here when all nodes are down.
+			let nodeReconnectRunning = false;
+			const ensureAnyNodeConnected = () => {
+				if (nodeReconnectRunning) return;
+				if ([...manager.nodeManager.nodes.values()].some((n) => n.connected)) return;
+				nodeReconnectRunning = true;
+				void connectLavalinkWithFallback(manager, 8000, undefined, true, true)
+					.catch(() => false)
+					.finally(() => {
+						nodeReconnectRunning = false;
+					});
+			};
+
 			manager.nodeManager.on("error", (node, err) => {
 				const hasConnected = [...manager.nodeManager.nodes.values()].some((n) => n.connected);
 				if (hasConnected) return;
@@ -1374,6 +1389,7 @@ export async function getOrCreatePlayer(token: string, log?: (msg: string) => Pr
 				const total = manager.nodeManager.nodes.size;
 				if (failedNodeIds.size >= total) {
 					warnMusicThrottled(`node-error-final`, `[Lavalink] All Lavalink nodes failed to connect. Last error on "${node.id}": ${musicErrorMessage(err)}`, 30_000);
+					ensureAnyNodeConnected();
 				}
 			});
 
@@ -1455,6 +1471,7 @@ export async function getOrCreatePlayer(token: string, log?: (msg: string) => Pr
 				const total = manager.nodeManager.nodes.size;
 				if (failedNodeIds.size >= total) {
 					warnMusicThrottled(`node-disconnect-final`, `[Lavalink] All Lavalink nodes disconnected (last: "${node.id}")`, 30_000);
+					ensureAnyNodeConnected();
 				}
 			});
 

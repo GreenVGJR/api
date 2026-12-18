@@ -20593,6 +20593,7 @@ export type DuckResult = {
 	model: string;
 	conversation: string;
 	response: string;
+	reasoning: string;
 };
 
 function sleep(ms: number): Promise<void> {
@@ -20712,12 +20713,13 @@ function duckMessages(turns: ChatTurn[], prompt: string) {
 	return [...turns.map((turn) => (turn.role === "user" ? { role: "user", content: [{ type: "text", text: turn.content }] } : { role: "assistant", content: turn.content })), { role: "user", content: [{ type: "text", text: prompt }] }];
 }
 
-async function duckRead(body: ReadableStream<Uint8Array>): Promise<string> {
+async function duckRead(body: ReadableStream<Uint8Array>): Promise<{ response: string; reasoning: string }> {
 	const reader = body.getReader();
 	const decoder = new TextDecoder();
 	const deadline = Date.now() + DUCK_MAX_MS;
 	let buffer = "";
 	let output = "";
+	let reasoning = "";
 	let rawCapture = "";
 	let done = false;
 
@@ -20759,6 +20761,13 @@ async function duckRead(body: ReadableStream<Uint8Array>): Promise<string> {
 					}
 					throw new Error(type);
 				}
+				if (event?.role === "reasoning") {
+					if ((event.state === "part-start" || event.state === "text-delta") && typeof event.text === "string") reasoning += event.text;
+					else if (event.state === "done" && !reasoning) {
+						if (Array.isArray(event.summaryText)) reasoning = event.summaryText.filter((part: unknown) => typeof part === "string").join("");
+						else if (typeof event.summaryText === "string") reasoning = event.summaryText;
+					}
+				}
 				if (event?.role === "assistant" && typeof event.message === "string") output += event.message;
 			}
 		}
@@ -20771,10 +20780,10 @@ async function duckRead(body: ReadableStream<Uint8Array>): Promise<string> {
 	if (!output && rawCapture) {
 		console.error("duckChat sse empty", rawCapture.slice(0, 2000));
 	}
-	return output;
+	return { response: output, reasoning };
 }
 
-async function duckOnce(model: string, prompt: string, turns: ChatTurn[]): Promise<string> {
+async function duckOnce(model: string, prompt: string, turns: ChatTurn[], reasoningEffort: string): Promise<{ response: string; reasoning: string }> {
 	const token = await duckChallenge();
 	const res = await fetch(DUCK_ORIGIN + "/duckchat/v1/chat", {
 		method: "POST",
@@ -20790,7 +20799,7 @@ async function duckOnce(model: string, prompt: string, turns: ChatTurn[]): Promi
 			model,
 			messages: duckMessages(turns, prompt),
 			canUseTools: false,
-			reasoningEffort: "none",
+			reasoningEffort: reasoningEffort || "none",
 		}),
 	});
 
@@ -20826,7 +20835,7 @@ async function duckOnce(model: string, prompt: string, turns: ChatTurn[]): Promi
 	const next = res.headers.get("x-vqd-hash-1");
 	if (next) duckNext = next;
 
-	const response = await duckRead(res.body);
+	const { response, reasoning } = await duckRead(res.body);
 	if (!response) {
 		console.error("duckChat empty response", { hasNext: !!next });
 		duckNext = null;
@@ -20834,15 +20843,15 @@ async function duckOnce(model: string, prompt: string, turns: ChatTurn[]): Promi
 		duckCookieExpire = 0;
 		throw new Error(DUCK_FAIL);
 	}
-	return response;
+	return { response, reasoning };
 }
 
-async function duckWithRetry(model: string, prompt: string, turns: ChatTurn[]): Promise<string> {
+async function duckWithRetry(model: string, prompt: string, turns: ChatTurn[], reasoningEffort: string): Promise<{ response: string; reasoning: string }> {
 	const backoff = [2000, 4000, 6000];
 	let last: unknown;
 	for (let attempt = 0; attempt < 4; attempt++) {
 		try {
-			return await duckEnqueue(() => duckOnce(model, prompt, turns));
+			return await duckEnqueue(() => duckOnce(model, prompt, turns, reasoningEffort));
 		} catch (error) {
 			last = error;
 			const message = error instanceof Error ? error.message : DUCK_FAIL;
@@ -20854,12 +20863,12 @@ async function duckWithRetry(model: string, prompt: string, turns: ChatTurn[]): 
 	throw new Error(message === "ERR_CHALLENGE" ? "Duck.ai challenge could not be solved" : message);
 }
 
-export async function duckChat(model: string, prompt: string, conversationId: string, turns: ChatTurn[]): Promise<DuckResult | { error: string }> {
+export async function duckChat(model: string, prompt: string, conversationId: string, turns: ChatTurn[], reasoningEffort = "none"): Promise<DuckResult | { error: string }> {
 	const { CHAT_WARNING, saveChatConversation } = await import("./cfPlayground.js");
 	if (Date.now() < duckCooldownUntil) return { error: DUCK_RATE_LIMIT };
 
 	try {
-		const response = await duckWithRetry(model, prompt, turns);
+		const { response, reasoning } = await duckWithRetry(model, prompt, turns, reasoningEffort);
 		const completed: ChatTurn[] = [...turns, { role: "user", content: prompt }, { role: "assistant", content: response }];
 		const saved = saveChatConversation(conversationId, completed);
 		if ("error" in saved) return { error: `Failed to save conversation: ${saved.error}` };
@@ -20869,6 +20878,7 @@ export async function duckChat(model: string, prompt: string, conversationId: st
 			model,
 			conversation: conversationId,
 			response,
+			reasoning,
 		};
 	} catch (error) {
 		return { error: error instanceof Error ? error.message : DUCK_FAIL };
@@ -20887,8 +20897,8 @@ export type DeeprelayResult = {
 export type DeepseekResult = DeeprelayResult;
 
 const DEEPRELAY_URL = "https://api.deeprelay.ai/v1/chat/completions";
-const DEEPSEEK_MODEL = "deeprelay/deepseek-v4.1-flash";
-const DEEPSEEK_MODEL_ALIAS = "deeprelay/deepseek-v4-1-flash";
+const DEEPSEEK_MODEL = "deeprelay/deepseek-v4.1-flash-1214";
+const DEEPSEEK_MODEL_ALIAS = "deeprelay/deepseek-v4.1-flash";
 const GLM_MODEL = "deeprelay/glm-5.3-flash";
 const deeprelayKey = (): string => (process.env.DEEPRELAY_KEY || process.env.DEEPSEEK_KEY || "").trim();
 

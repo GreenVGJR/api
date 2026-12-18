@@ -5,8 +5,10 @@ import { chatConversations } from "./database.js";
 export const CHAT_MODELS = {
 	zai: "@cf/zai-org/glm-4.7-flash",
 	gpt: "@cf/openai/gpt-oss-120b",
+	gpt20b: "@cf/openai/gpt-oss-20b",
 	gemma: "@cf/google/gemma-4-26b-a4b-it",
-	nemotron: "@cf/nvidia/nemotron-3-120b-a12b",
+	granite: "@cf/ibm-granite/granite-4.0-h-micro",
+	inkling: "@cf/thinkingmachines/inkling-2-small",
 	qwen: "@cf/qwen/qwen3.8-27b",
 } as const;
 

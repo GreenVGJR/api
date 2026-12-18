@@ -36,6 +36,20 @@ function patchNodeClose(node: any) {
 	node.__closePatched = true;
 	const origError = node.error.bind(node);
 	node.error = (error: any) => {
+		// lavalink-client calls socket.close(500) from its error handler. If the socket is still
+		// CONNECTING, ws aborts the handshake and schedules a second synthetic error
+		// ("WebSocket was closed before the connection was established") after our try/catch exits.
+		try {
+			const sock = node.socket;
+			if (sock && sock.readyState === 0 && !sock.__handshakeClosePatched) {
+				sock.__handshakeClosePatched = true;
+				const origSocketClose = sock.close.bind(sock);
+				sock.close = (...args: any[]) => {
+					if (sock.readyState === 0) return;
+					return origSocketClose(...args);
+				};
+			}
+		} catch {}
 		try {
 			origError(error);
 		} catch {}
@@ -806,7 +820,7 @@ function musicErrorMessage(err: any): string {
 
 function isKnownTransientMusicError(err: any): boolean {
 	const msg = musicErrorMessage(err);
-	return err?.name === "TimeoutError" || err?.code === 23 || err?.code === "ConnectionRefused" || err?.code === "ECONNRESET" || err?.code === "EPIPE" || err?.code === "ETIMEDOUT" || msg.includes("The operation timed out") || msg.includes("Unable to connect") || msg.includes("ConnectionRefused") || msg.includes("The node is not connected") || msg.includes("Node is not connected") || msg.includes("fetch failed") || msg.includes("ECONNREFUSED") || msg.includes("ECONNRESET") || msg.includes("EPIPE") || msg.includes("ETIMEDOUT");
+	return err?.name === "TimeoutError" || err?.code === 23 || err?.code === "ConnectionRefused" || err?.code === "ECONNRESET" || err?.code === "EPIPE" || err?.code === "ETIMEDOUT" || msg.includes("The operation timed out") || msg.includes("Unable to connect") || msg.includes("ConnectionRefused") || msg.includes("The node is not connected") || msg.includes("Node is not connected") || msg.includes("fetch failed") || msg.includes("ECONNREFUSED") || msg.includes("ECONNRESET") || msg.includes("EPIPE") || msg.includes("ETIMEDOUT") || msg.includes("WebSocket was closed before the connection was established");
 }
 
 const MUSIC_RETRYABLE_CODES = new Set(["ECONNRESET", "ECONNREFUSED", "EPIPE", "ETIMEDOUT", "ENOTFOUND", "EAI_AGAIN", "ConnectionRefused"]);
@@ -1087,6 +1101,7 @@ export async function getOrCreatePlayer(token: string, log?: (msg: string) => Pr
 				if (nodeConfig.host) {
 					const node = existing.player.nodeManager.createNode(nodeConfig);
 					patchNodeTls(node);
+					patchNodeClose(node);
 				}
 			}
 		}

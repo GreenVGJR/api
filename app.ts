@@ -181,6 +181,7 @@ const API_ROUTES = {
 		member: [
 			["/tools/discord/modifyMemberServer?token=&guildId=&effectStyle=&fontStyle=&colorsStyle=&nickname=&avatar=&banner=&bio=&reason=&reset=", "string", "number", "enum:none,solid,gradient,neon,toon,pop,prism,gummy,glow", "enum:default,bangers,bio_rhyme,cherry_bomb,chicle,compagnon,museo_moderno,neo_castel,pixelify,ribes,sinistre,zilla_slab", "json", "string", "url", "url", "string", "string", "boolean"],
 			["/tools/discord/infoMember?token=&userId=&guildId=", "string", "number", "number"],
+			["/tools/discord/infoMember/presence?token=&userId=&guildID=", "string", "number", "number"],
 			["/tools/discord/listMember?token=&guildId=&limit=&type=&permission=", "string", "number", "number", "enum_multi:user,bot,all,oldest,newest,no_role,has_role,banned", "string"],
 			["/tools/discord/listMember/role?token=&guildId=&roleId=&type=&permission=", "string", "number", "number", "enum_multi:user,bot,all,oldest,newest,oldest_position,newest_position", "string"],
 			["/tools/discord/listMember/tags?token=&guildId=&type=&limit=&self=", "string", "number", "enum_multi:all,oldest,newest,oldest_guild,newest_guild", "number", "boolean"],

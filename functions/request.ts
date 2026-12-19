@@ -35,6 +35,15 @@ const getRandomInt = (min: number, max: number) => Math.floor(Math.random() * (m
 
 let pinterestCookies = "";
 
+type DiscordPresenceClientEntry = {
+	client: any;
+	ready: Promise<void>;
+	active: number;
+	timer: ReturnType<typeof setTimeout> | null;
+};
+const discordPresenceClients = new Map<string, DiscordPresenceClientEntry>();
+const DISCORD_PRESENCE_IDLE_MS = 30_000;
+
 export let keyYoutubeVisitor: {
 	visitor_data: string;
 	cookie: string;
@@ -12598,6 +12607,187 @@ export const DiscordInfoMember = async (token: string, userId: string, guildId?:
 		return { data: result };
 	} catch (e: any) {
 		return { error: e.message || "Something just happened" };
+	}
+};
+
+function releaseDiscordPresenceClient(token: string, entry: DiscordPresenceClientEntry) {
+	entry.active = Math.max(0, entry.active - 1);
+	if (entry.active > 0) return;
+	if (discordPresenceClients.get(token) !== entry) return;
+	if (entry.timer) clearTimeout(entry.timer);
+	entry.timer = setTimeout(async () => {
+		entry.timer = null;
+		if (entry.active > 0) return;
+		if (discordPresenceClients.get(token) === entry) discordPresenceClients.delete(token);
+		try {
+			await entry.client.destroy();
+		} catch {}
+	}, DISCORD_PRESENCE_IDLE_MS);
+	entry.timer.unref?.();
+}
+
+async function acquireDiscordPresenceClient(token: string): Promise<DiscordPresenceClientEntry> {
+	for (let attempt = 0; attempt < 2; attempt++) {
+		const existing = discordPresenceClients.get(token);
+		if (existing) {
+			if (existing.timer) {
+				clearTimeout(existing.timer);
+				existing.timer = null;
+			}
+			try {
+				await existing.ready;
+				if (existing.client && !existing.client.destroyed && existing.client.isReady?.()) {
+					existing.active++;
+					return existing;
+				}
+			} catch {}
+			if (discordPresenceClients.get(token) === existing) discordPresenceClients.delete(token);
+			try {
+				await existing.client?.destroy?.();
+			} catch {}
+			continue;
+		}
+
+		const { Client, GatewayIntentBits } = await import("discord.js");
+		if (discordPresenceClients.has(token)) continue;
+
+		const client = new Client({
+			intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildPresences],
+			presence: { status: "invisible" },
+		});
+		client.on("error", () => {});
+
+		let loginDone = false;
+		let readyTimeout: ReturnType<typeof setTimeout> | undefined;
+		const readyEvent = new Promise<void>((resolve, reject) => {
+			readyTimeout = setTimeout(() => {
+				if (loginDone) return;
+				reject(new Error("Timed out waiting for Discord ready"));
+			}, 20_000);
+			client.once("clientReady", () => {
+				loginDone = true;
+				clearTimeout(readyTimeout);
+				resolve();
+			});
+			client.once("error", (err: any) => {
+				if (loginDone) return;
+				clearTimeout(readyTimeout);
+				reject(err);
+			});
+		});
+
+		const entry: DiscordPresenceClientEntry = {
+			client,
+			ready: null as any,
+			active: 0,
+			timer: null,
+		};
+		entry.ready = (async () => {
+			try {
+				await client.login(token);
+				await readyEvent;
+			} catch (err) {
+				clearTimeout(readyTimeout);
+				if (discordPresenceClients.get(token) === entry) discordPresenceClients.delete(token);
+				try {
+					await client.destroy();
+				} catch {}
+				throw err;
+			}
+		})();
+		entry.ready.catch(() => {});
+		discordPresenceClients.set(token, entry);
+
+		try {
+			await entry.ready;
+			if (!client.isReady?.() || (client as any).destroyed) throw new Error("Discord client is not ready");
+			entry.active++;
+			return entry;
+		} catch (err) {
+			if (discordPresenceClients.get(token) === entry) discordPresenceClients.delete(token);
+			try {
+				await client.destroy();
+			} catch {}
+			throw err;
+		}
+	}
+	throw new Error("Failed to connect Discord presence client");
+}
+
+export const DiscordInfoMemberPresence = async (token: string, userId: string, guildId: string) => {
+	if (!token || token === "null") return { error: "Missing token" };
+	if (!userId) return { error: "Missing userId" };
+	if (!guildId) return { error: "Missing guildId" };
+
+	let entry: DiscordPresenceClientEntry | null = null;
+	try {
+		entry = await acquireDiscordPresenceClient(token);
+		const client = entry.client;
+
+		const guild = client.guilds.cache.get(guildId);
+		if (!guild) return { data: null, error: { status: 404, message: "Unknown Guild" } };
+
+		let member: any;
+		try {
+			member = await guild.members.fetch({ user: userId, withPresences: true, time: 10_000 });
+		} catch (err: any) {
+			const message = String(err?.message || err || "").replaceAll(token, "[token]");
+			if (/disallowed intents|4014/i.test(message)) return { error: "Guild presences intent is not enabled for this bot" };
+			return { data: null, error: { status: 404, message: "Unknown Member" } };
+		}
+		if (!member) return { data: null, error: { status: 404, message: "Unknown Member" } };
+
+		const presence = member.presence ?? guild.presences.cache.get(userId) ?? null;
+		if (!presence) return { data: null };
+
+		const activities = (presence.activities || []).map((activity: any) => {
+			const raw: any = { name: activity.name, type: activity.type, created_at: activity.createdTimestamp };
+			if (activity.url != null) raw.url = activity.url;
+			if (activity.details != null) raw.details = activity.details;
+			if (activity.state != null) raw.state = activity.state;
+			if (activity.applicationId != null) raw.application_id = activity.applicationId;
+			if (activity.timestamps) {
+				const timestamps: any = {};
+				if (activity.timestamps.start) timestamps.start = activity.timestamps.start.getTime();
+				if (activity.timestamps.end) timestamps.end = activity.timestamps.end.getTime();
+				raw.timestamps = timestamps;
+			}
+			if (activity.party) raw.party = activity.party;
+			if (activity.assets) {
+				const assets: any = {};
+				if (activity.assets.largeImage != null) assets.large_image = activity.assets.largeImage;
+				if (activity.assets.largeText != null) assets.large_text = activity.assets.largeText;
+				if (activity.assets.smallImage != null) assets.small_image = activity.assets.smallImage;
+				if (activity.assets.smallText != null) assets.small_text = activity.assets.smallText;
+				raw.assets = assets;
+			}
+			if (activity.flags?.bitfield != null) raw.flags = Number(activity.flags.bitfield);
+			if (activity.emoji) {
+				raw.emoji = {
+					name: activity.emoji.name,
+					...(activity.emoji.id ? { id: activity.emoji.id } : {}),
+					...(activity.emoji.animated ? { animated: true } : {}),
+				};
+			}
+			if (activity.buttons?.length) raw.buttons = activity.buttons;
+			return raw;
+		});
+
+		return {
+			data: {
+				user: typeof member.user?.toJSON === "function" ? member.user.toJSON() : { id: userId },
+				guild_id: guild.id,
+				status: presence.status,
+				activities,
+				client_status: presence.clientStatus ?? {},
+			},
+		};
+	} catch (e: any) {
+		const message = String(e?.message || e || "Something just happened").replaceAll(token, "[token]");
+		if (/disallowed intents|4014/i.test(message)) return { error: "Guild presences intent is not enabled for this bot" };
+		return { error: message };
+	} finally {
+		if (entry) releaseDiscordPresenceClient(token, entry);
 	}
 };
 

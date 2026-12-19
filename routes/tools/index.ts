@@ -36,6 +36,7 @@ import discordVoice from "./discordVoice.js";
 import discordWebhook from "./discordWebhook.js";
 import dnslookup from "./dnslookup.js";
 import duckChat from "./duckChat.js";
+import duckImage from "./duckImage.js";
 import emoji from "./emoji.js";
 import emojiKitchen from "./emojiKitchen.js";
 import flux from "./flux.js";
@@ -50,4 +51,4 @@ import translateImage from "./translateImage.js";
 import tts from "./tts.js";
 import weblookup from "./weblookup.js";
 
-export default [chat, chatHistory, cloudTts, db, deepseekChat, discordCreateRole, discordInfoApp, discordInfoAutomod, discordInfoChannel, discordInfoClient, discordInfoInvite, discordInfoMember, discordInfoMessage, discordInfoMessages, discordInfoRole, discordInfoServer, discordInfoSticker, discordListChannel, discordListInvite, discordListMember, discordListMemberRole, discordListMemberTags, discordListRole, discordListWebhooks, discordModifyAllChannels, discordModifyAllRoles, discordModifyChannel, discordModifyMember, discordModifyRole, discordModifyServer, discordStream, discordTiktokFeed, discordTts, discordVoice, discordWebhook, dnslookup, duckChat, emoji, emojiKitchen, flux, glmChat, md5, mealRecipe, redditAsk, timeEvents, timezone, translateAmp, translateImage, tts, weblookup] as any[];
+export default [chat, chatHistory, cloudTts, db, deepseekChat, discordCreateRole, discordInfoApp, discordInfoAutomod, discordInfoChannel, discordInfoClient, discordInfoInvite, discordInfoMember, discordInfoMessage, discordInfoMessages, discordInfoRole, discordInfoServer, discordInfoSticker, discordListChannel, discordListInvite, discordListMember, discordListMemberRole, discordListMemberTags, discordListRole, discordListWebhooks, discordModifyAllChannels, discordModifyAllRoles, discordModifyChannel, discordModifyMember, discordModifyRole, discordModifyServer, discordStream, discordTiktokFeed, discordTts, discordVoice, discordWebhook, dnslookup, duckChat, duckImage, emoji, emojiKitchen, flux, glmChat, md5, mealRecipe, redditAsk, timeEvents, timezone, translateAmp, translateImage, tts, weblookup] as any[];

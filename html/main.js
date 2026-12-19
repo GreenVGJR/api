@@ -1304,14 +1304,6 @@ async function performRequest(targetUrl, retryCount = 0, vsPopupRetried = false)
     responseArea.innerHTML = "";
     hideKeyPathPopover();
 
-    let requestPath = "";
-    try {
-      requestPath = new URL(targetUrl).pathname;
-    } catch {}
-    if (requestPath.startsWith("/tools/ai-image/") || requestPath.startsWith("/download/")) {
-      responseArea.innerHTML = `<div class="ai-image-skeleton-wrap w-full h-full flex items-center justify-center p-4"><div class="ai-image-skeleton"></div></div>`;
-    }
-
     setStatus("yellow-400", "Fetching", "text-yellow-400");
   }
 
@@ -1397,25 +1389,7 @@ async function performRequest(targetUrl, retryCount = 0, vsPopupRetried = false)
               : isAudio
                 ? `<audio src="${escapeAttribute(mediaUrl)}" controls preload="auto" class="response-media"></audio>`
                 : `<img src="${escapeAttribute(mediaUrl)}" alt="Download" class="response-media" />`;
-
-            if (isAudio) {
-              responseArea.innerHTML = `<div class="w-full h-full flex items-center justify-center p-4">${mediaTag}</div>`;
-              return null;
-            }
-
-            const mediaProbe = document.createElement(isVideo ? "video" : "img");
-            if (isVideo) mediaProbe.preload = "auto";
-            let mediaSettled = false;
-            const showDownloadMedia = () => {
-              if (mediaSettled) return;
-              if (!responseArea.querySelector(".ai-image-skeleton")) return;
-              mediaSettled = true;
-              responseArea.innerHTML = `<div class="w-full h-full flex items-center justify-center p-4">${mediaTag}</div>`;
-            };
-            mediaProbe.addEventListener(isVideo ? "loadeddata" : "load", showDownloadMedia, { once: true });
-            mediaProbe.addEventListener("error", showDownloadMedia, { once: true });
-            setTimeout(showDownloadMedia, 60000);
-            mediaProbe.src = mediaUrl;
+            responseArea.innerHTML = `<div class="w-full h-full flex items-center justify-center p-4">${mediaTag}</div>`;
             return null;
           }
         } catch (e) {}

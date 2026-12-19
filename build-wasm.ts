@@ -6,7 +6,9 @@ import { homedir } from "os";
 
 const root = import.meta.dir;
 const crate = join(root, "wasm", "challenge-vm");
-const env: Record<string, string> = { ...(process.env as Record<string, string>) };
+const env: Record<string, string> = {
+	...(process.env as Record<string, string>),
+};
 const cargoBin = join(homedir(), ".cargo", "bin");
 env.PATH = cargoBin + (process.platform === "win32" ? ";" : ":") + (env.PATH || "");
 
@@ -15,10 +17,16 @@ if (cargoCheck.status !== 0) {
 	console.error("cargo not found (checked ~/.cargo/bin and PATH). Install Rust:\n  curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh\nthen re-run: bun run build-wasm");
 	process.exit(1);
 }
-const rustupCheck = spawnSync("rustup", ["target", "list", "--installed"], { env, encoding: "utf8" });
+const rustupCheck = spawnSync("rustup", ["target", "list", "--installed"], {
+	env,
+	encoding: "utf8",
+});
 if (rustupCheck.status === 0 && !(rustupCheck.stdout || "").includes("wasm32-unknown-unknown")) {
 	console.log("wasm32-unknown-unknown target missing - installing via rustup ...");
-	const add = spawnSync("rustup", ["target", "add", "wasm32-unknown-unknown"], { env, stdio: "inherit" });
+	const add = spawnSync("rustup", ["target", "add", "wasm32-unknown-unknown"], {
+		env,
+		stdio: "inherit",
+	});
 	if (add.status !== 0) {
 		console.error("rustup target add failed - run manually: rustup target add wasm32-unknown-unknown");
 		process.exit(add.status ?? 1);

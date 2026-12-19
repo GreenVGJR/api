@@ -61,7 +61,11 @@ const readCloakText = (res: any): string => {
 
 // ForgeH2/httpcloak requests for the challenge setup pages (same split as amc generateAuth).
 const cloakFetch = async (method: "GET" | "HEAD", url: string, headers: Record<string, string>): Promise<{ status: number; text: string; setCookies: string[] }> => {
-	const session = new HttpcloakSession({ preset: HttpcloakPreset.CHROME_LATEST_WINDOWS, httpVersion: "h2", timeout: 30 });
+	const session = new HttpcloakSession({
+		preset: HttpcloakPreset.CHROME_LATEST_WINDOWS,
+		httpVersion: "h2",
+		timeout: 30,
+	});
 	try {
 		const res: any = method === "HEAD" ? await session.head(url, { headers }) : await session.get(url, { headers });
 		const text = readCloakText(res);
@@ -93,7 +97,14 @@ const solvePow = (data: any) => {
 				.createHash("sha256")
 				.update(String(data.base) + answer)
 				.digest("hex");
-			if (digest === data.hash) return { ty: "pow", base: data.base, answer, hmac: data.hmac, expires: data.expires };
+			if (digest === data.hash)
+				return {
+					ty: "pow",
+					base: data.base,
+					answer,
+					hmac: data.hmac,
+					expires: data.expires,
+				};
 		}
 	}
 	return null;
@@ -110,7 +121,12 @@ const buildClientMetrics = (ua: string) => {
 		documentFocus: true,
 		userAgent: ua,
 		appVersion: isWindows ? "5.0 (Windows)" : "5.0 (X11)",
-		windowSize: { outerWidth: 1536, outerHeight: 836, innerWidth: 1135, innerHeight: 740 },
+		windowSize: {
+			outerWidth: 1536,
+			outerHeight: 836,
+			innerWidth: 1135,
+			innerHeight: 740,
+		},
 		pdfViewerEnabled: true,
 		pluginsLength: 5,
 		pluginsArray: true,
@@ -118,7 +134,10 @@ const buildClientMetrics = (ua: string) => {
 		windowExternal: "[object External]",
 		mimeTypesConsistent: true,
 		evalLength: 37,
-		webGL: { vendor: "Mozilla", renderer: "Radeon HD 3200 Graphics, or similar" },
+		webGL: {
+			vendor: "Mozilla",
+			renderer: "Radeon HD 3200 Graphics, or similar",
+		},
 		webDriver: false,
 		languages: { value: ["en-US", "en-US", "en"] },
 		documentElementKeys: ["lang"],
@@ -160,7 +179,10 @@ const buildClientMetrics = (ua: string) => {
 		ty: "clientmetrics",
 		webdriver: false,
 		bot_detection_result: { bot_detected: false, bot_kind: null },
-		browser_metrics: { client_data: JSON.stringify(signals), error_trace: null },
+		browser_metrics: {
+			client_data: JSON.stringify(signals),
+			error_trace: null,
+		},
 		evidence: { datacenter_vgpu: false },
 		detector_results: detectorResults,
 		v: 2,
@@ -323,24 +345,53 @@ export const solveFastlyChallenge = async (opts: FastlyChallengeOptions): Promis
 			lastStatus = postRes.status;
 			const j: any = await postRes.json().catch(() => null);
 			if (postRes.status === 200 && j && j.status === "success") {
-				return { ok: true, stage: "success", round, status: postRes.status, cookies: jarHeader(jar) };
+				return {
+					ok: true,
+					stage: "success",
+					round,
+					status: postRes.status,
+					cookies: jarHeader(jar),
+				};
 			}
 			if (j && Array.isArray(j.ch) && j.tok) {
 				challenges = j.ch;
 				token = j.tok;
 				continue;
 			}
-			return { ok: false, stage: "fst-post-back", round, status: postRes.status, cookies: jarHeader(jar) };
+			return {
+				ok: false,
+				stage: "fst-post-back",
+				round,
+				status: postRes.status,
+				cookies: jarHeader(jar),
+			};
 		}
-		return { ok: false, stage: "rounds-exhausted", status: lastStatus, cookies: jarHeader(jar) };
+		return {
+			ok: false,
+			stage: "rounds-exhausted",
+			status: lastStatus,
+			cookies: jarHeader(jar),
+		};
 	} catch (e: any) {
-		return { ok: false, stage: "error", error: String(e?.message || e), cookies: jarHeader(jar) };
+		return {
+			ok: false,
+			stage: "error",
+			error: String(e?.message || e),
+			cookies: jarHeader(jar),
+		};
 	}
 };
 
 const fastlyCookieCache = new Map<string, { cookies: string; expiresAt: number }>();
 
-export const getFastlyCookies = async (opts: FastlyChallengeOptions & { cacheKey?: string; ttlMs?: number; retries?: number; retryDelayMs?: number }): Promise<string> => {
+export const getFastlyCookies = async (
+	opts: FastlyChallengeOptions & {
+		cacheKey?: string;
+		ttlMs?: number;
+		retries?: number;
+		retryDelayMs?: number;
+	},
+): Promise<string> => {
 	const key = opts.cacheKey || opts.origin;
 	const now = Date.now();
 	const cached = fastlyCookieCache.get(key);
@@ -352,7 +403,10 @@ export const getFastlyCookies = async (opts: FastlyChallengeOptions & { cacheKey
 		const res = await solveFastlyChallenge(opts);
 		lastCookies = res.cookies;
 		if (res.ok && res.cookies) {
-			fastlyCookieCache.set(key, { cookies: res.cookies, expiresAt: Date.now() + (opts.ttlMs ?? 30 * 60 * 1000) });
+			fastlyCookieCache.set(key, {
+				cookies: res.cookies,
+				expiresAt: Date.now() + (opts.ttlMs ?? 30 * 60 * 1000),
+			});
 			return res.cookies;
 		}
 		if (attempt < retries) await new Promise((resolve) => setTimeout(resolve, retryDelayMs));

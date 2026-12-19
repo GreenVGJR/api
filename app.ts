@@ -140,6 +140,7 @@ const API_ROUTES = {
 				["/tools/ai-image/flux_dev?prompt=", "string"],
 				["/tools/ai-image/lucid_origin?prompt=", "string"],
 				["/tools/ai-image/phoenix?prompt=", "string"],
+				["/tools/ai-image/gpt?prompt=", "string"],
 				["/tools/translateImage?url=&from=&to=", "string", "string", "string"],
 				["/tools/translateImage/img?url=&from=&to=", "string", "string", "string"],
 			],
@@ -767,7 +768,12 @@ app.get("/logs", async (c: Context) => {
 			resolvedTimezone = "UTC";
 		}
 
-		const requested = getLastRequestedLogs().map((entry) => [new Date(entry[0] * 1000).toLocaleString("en-US", { timeZone: resolvedTimezone }), ...entry.slice(1)]);
+		const requested = getLastRequestedLogs().map((entry) => [
+			new Date(entry[0] * 1000).toLocaleString("en-US", {
+				timeZone: resolvedTimezone,
+			}),
+			...entry.slice(1),
+		]);
 
 		const ipHash = crypto
 			.createHash("md5")

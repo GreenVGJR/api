@@ -62,7 +62,17 @@ function pruneSessions(): void {
 
 // ---- program encoding (mirror of wasm/challenge-vm/src/lib.rs) ----
 
-const SEM = { NOP: 0, SET: 1, XOR: 2, ADD: 3, MUL: 4, ROTL: 5, XORI: 6, ADDI: 7, SWAP: 8 } as const;
+const SEM = {
+	NOP: 0,
+	SET: 1,
+	XOR: 2,
+	ADD: 3,
+	MUL: 4,
+	ROTL: 5,
+	XORI: 6,
+	ADDI: 7,
+	SWAP: 8,
+} as const;
 
 function randomU32(): number {
 	return crypto.randomBytes(4).readUInt32LE(0);
@@ -223,7 +233,14 @@ function countZeroBits(digest: Buffer): number {
 
 // ---- patterned solver chain (per-session generated JS functions + TS mirror) ----
 
-export type SolverStep = { op: number; c: number; r: number; s: number; a: number; b: number };
+export type SolverStep = {
+	op: number;
+	c: number;
+	r: number;
+	s: number;
+	a: number;
+	b: number;
+};
 export type SolverSpec = { init: number; steps: SolverStep[] };
 
 function fnv1aU32OfString(s: string): number {
@@ -301,12 +318,22 @@ function generateSolverSpec(seedHex: string, sid: string): SolverSpec {
 		const op = rand() % 8;
 		let c = rand() >>> 0;
 		if (op === 2 || op === 6) c |= 1;
-		steps.push({ op, c, r: 1 + (rand() % 31), s: rand() % 5, a: rand() % 64, b: rand() % 64 });
+		steps.push({
+			op,
+			c,
+			r: 1 + (rand() % 31),
+			s: rand() % 5,
+			a: rand() % 64,
+			b: rand() % 64,
+		});
 	}
 	return { init: rand() >>> 0, steps };
 }
 
-export function emitSolverPrelude(spec: SolverSpec): { prelude: string; chain: string } {
+export function emitSolverPrelude(spec: SolverSpec): {
+	prelude: string;
+	chain: string;
+} {
 	const rand = mulberry32(fnv1aU32OfString("emit:" + spec.init + ":" + spec.steps.map((s) => s.op + "." + s.c + "." + s.r + "." + s.s + "." + s.a + "." + s.b).join(",")));
 	const used = new Set<string>();
 	const freshName = (): string => {
@@ -411,7 +438,16 @@ export function createMusicWasmSession(id: string, sid: string, ip: string, ua: 
 	});
 }
 
-export function getMusicWasmLaunch(id: string, sid: string): { programB64: string; nonce: string; ip: string; difficulty: number; spec: SolverSpec } | null {
+export function getMusicWasmLaunch(
+	id: string,
+	sid: string,
+): {
+	programB64: string;
+	nonce: string;
+	ip: string;
+	difficulty: number;
+	spec: SolverSpec;
+} | null {
 	pruneSessions();
 	const entry = sessions.get(id);
 	if (!entry || entry.sid !== sid || entry.exp <= Date.now()) return null;

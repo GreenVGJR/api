@@ -51,7 +51,10 @@ export default {
 			return app.fetch(req);
 		} catch (e) {
 			console.error("App not ready:", e);
-			return new Response("Service unavailable", { status: 503, headers: { "Retry-After": "2" } });
+			return new Response("Service unavailable", {
+				status: 503,
+				headers: { "Retry-After": "2" },
+			});
 		}
 	},
 };

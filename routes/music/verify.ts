@@ -13,7 +13,13 @@ const VERIFY_PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8" 
 
 app.get("/verify", (c) => {
 	const payloadRaw = c.req.query("v");
-	const payload = payloadRaw ? (zzqfUnseal(payloadRaw) as { p?: unknown; id?: unknown; sid?: unknown } | null) : null;
+	const payload = payloadRaw
+		? (zzqfUnseal(payloadRaw) as {
+				p?: unknown;
+				id?: unknown;
+				sid?: unknown;
+			} | null)
+		: null;
 	const id = typeof payload?.id === "string" ? payload.id : undefined;
 	const sid = typeof payload?.sid === "string" ? payload.sid : undefined;
 	if (payload?.p !== "/music/verify" || !id || !sid || !hasMusicVsSession(id, sid)) return c.body(null, 404);
@@ -28,7 +34,29 @@ app.get("/verify", (c) => {
 		.replaceAll("{{WASM_NONCE}}", launch ? encodeURIComponent(launch.nonce) : "")
 		.replaceAll("{{WASM_IP}}", launch ? encodeURIComponent(launch.ip) : "")
 		.replaceAll("{{WASM_MODE}}", wasmMode)
-		.replace(/\{\s*\{\s*INLINE_CLIENT\s*;?\s*\}\s*\}/g, () => buildInlineWasmClientScript(launch ? { i: id, s: sid, p: launch.programB64, n: launch.nonce, ip: launch.ip, m: wasmMode, u: "/music/verify/token", a: "close" } : { i: id, s: sid, m: wasmMode, u: "/music/verify/token", a: "close" }, launch?.spec ?? null));
+		.replace(/\{\s*\{\s*INLINE_CLIENT\s*;?\s*\}\s*\}/g, () =>
+			buildInlineWasmClientScript(
+				launch
+					? {
+							i: id,
+							s: sid,
+							p: launch.programB64,
+							n: launch.nonce,
+							ip: launch.ip,
+							m: wasmMode,
+							u: "/music/verify/token",
+							a: "close",
+						}
+					: {
+							i: id,
+							s: sid,
+							m: wasmMode,
+							u: "/music/verify/token",
+							a: "close",
+						},
+				launch?.spec ?? null,
+			),
+		);
 	return c.body(rendered);
 });
 

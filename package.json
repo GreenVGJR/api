@@ -10,7 +10,6 @@
 		"jsdom": "31.0.1",
 		"lavalink-client": "^2.11.2",
 		"rusteerio": "^2.0.0",
-		"sharp": "^0.35.6",
 		"x-client-transaction-id": "^0.3.3"
 	},
 	"scripts": {
@@ -25,7 +24,7 @@
 		"css": "bunx @tailwindcss/cli -i html/tailwind.input.css -o html/tailwind.generated.css --minify",
 		"minify-js": "bun build-assets.ts",
 		"assets": "bun run css && bun run minify-js",
-		"prettier": "bun fmt --print-width 10000 --use-tabs",
+		"prettier": "bun fmt",
 		"browser-install": "python3 -m venv .venv && ./.venv/bin/pip install \"scrapling[ai]\" chrome-lens-py && ./.venv/bin/python -m playwright install --with-deps chromium",
 		"win-browser-install": "py -m venv .venv && .venv/Scripts/pip install \"scrapling[ai]\" chrome-lens-py && .venv/Scripts/python -m playwright install chromium",
 		"lens-install": "python3 -m venv .venv && ./.venv/bin/pip install chrome-lens-py",
@@ -36,10 +35,8 @@
 	},
 	"devDependencies": {
 		"@tailwindcss/cli": "^4.3.5",
-		"@types/bun": "^1.4.5",
+		"@types/bun": "^1.5.0",
 		"@types/node": "^26.6.12",
-		"esbuild": "^0.28.2",
-		"tailwindcss": "^4.3.5",
-		"typescript": "^7.1.2"
+		"tailwindcss": "^4.3.5"
 	}
 }

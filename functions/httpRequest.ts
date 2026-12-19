@@ -68,7 +68,12 @@ export const verifyPlaygroundAttestation = async (c: Context): Promise<boolean> 
 const SHARE_DENY_PREFIXES = ["/music", "/tools/db", "/tools/chat", "/tools/discord"];
 const SHARE_KEY_IGNORE = new Set(["_", "nocache", "cb"]);
 
-type ShareEntry = { key: string; promise: Promise<any>; resolve?: (v: any) => void; reject?: (e: any) => void };
+type ShareEntry = {
+	key: string;
+	promise: Promise<any>;
+	resolve?: (v: any) => void;
+	reject?: (e: any) => void;
+};
 const shareInflight = new Map<string, ShareEntry>();
 
 const sharePathAllowed = (pathname: string): boolean => {
@@ -210,7 +215,15 @@ export const blobDispatch = async (c: Context, body: any, headers?: any, options
 			blobIsFollower = true;
 			c.header("X-Share", "follower");
 		} else {
-			blobEntry = { key: shareKey, chunks: [], bytes: 0, done: false, failed: false, refs: 0, waiters: [] };
+			blobEntry = {
+				key: shareKey,
+				chunks: [],
+				bytes: 0,
+				done: false,
+				failed: false,
+				refs: 0,
+				waiters: [],
+			};
 			blobShares.set(shareKey, blobEntry);
 			blobIsFollower = false;
 			c.header("X-Share", "leader");
@@ -421,7 +434,16 @@ export const applyVsChallenge = async (c: Context): Promise<Response | null> => 
 		if (parts.length === 6) {
 			const [pid, psid, pproof, pcounter, pagg, pcanvas] = parts;
 			const pip = String(ipToNumber(c.req.header("cf-connecting-ip") || c.req.header("x-real-ip") || "127.0.0.1"));
-			const ok = verifyWasmProof({ id: pid, sid: psid, ua: vsUa, ip: pip, canvas: pcanvas, proof: pproof, counter: pcounter, agg: pagg });
+			const ok = verifyWasmProof({
+				id: pid,
+				sid: psid,
+				ua: vsUa,
+				ip: pip,
+				canvas: pcanvas,
+				proof: pproof,
+				counter: pcounter,
+				agg: pagg,
+			});
 			if (ok) {
 				try {
 					const xfCookie = await signVsCookie(vsUa);
@@ -448,7 +470,21 @@ export const applyVsChallenge = async (c: Context): Promise<Response | null> => 
 		createWasmChallengeSession(epId, epSid, epIp, vsUa);
 		const launch = getWasmChallengeLaunch(epId, epSid);
 		if (!launch) return c.text("", 412);
-		const page = (await getWasmWaitPage()).replace(/\{\s*\{\s*INLINE_CLIENT\s*;?\s*\}\s*\}/g, () => buildInlineWasmClientScript({ i: epId, s: epSid, p: launch.programB64, n: launch.nonce, ip: launch.ip, m: "enforce", u: "/endpoint-verify/token", a: "reload" }, launch.spec));
+		const page = (await getWasmWaitPage()).replace(/\{\s*\{\s*INLINE_CLIENT\s*;?\s*\}\s*\}/g, () =>
+			buildInlineWasmClientScript(
+				{
+					i: epId,
+					s: epSid,
+					p: launch.programB64,
+					n: launch.nonce,
+					ip: launch.ip,
+					m: "enforce",
+					u: "/endpoint-verify/token",
+					a: "reload",
+				},
+				launch.spec,
+			),
+		);
 		return c.html(page, 403);
 	}
 	if (vsPartialSet) {
@@ -518,7 +554,12 @@ export const dispatch = async (c: Context, promiseFactory: any, options?: { shar
 			shareRole = "follower";
 		} else {
 			shareRole = "leader";
-			const deferred: ShareEntry = { key: shareKey, promise: null as any, resolve: undefined, reject: undefined };
+			const deferred: ShareEntry = {
+				key: shareKey,
+				promise: null as any,
+				resolve: undefined,
+				reject: undefined,
+			};
 			deferred.promise = new Promise<any>((res, rej) => {
 				deferred.resolve = res;
 				deferred.reject = rej;

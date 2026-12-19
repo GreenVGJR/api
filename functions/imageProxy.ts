@@ -40,7 +40,12 @@ export function getIpHash(ip: string): string {
 export function storeProxyImage(image: Buffer, mime: string, sourcePath?: string): string {
 	prune();
 	const id = crypto.createHash("sha256").update(image).digest("hex").slice(0, 16);
-	images.set(id, { image, mime, sourcePath, expire: Date.now() + IMAGE_TTL_MS });
+	images.set(id, {
+		image,
+		mime,
+		sourcePath,
+		expire: Date.now() + IMAGE_TTL_MS,
+	});
 	return id;
 }
 

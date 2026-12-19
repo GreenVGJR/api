@@ -17,7 +17,12 @@ app.get("/chat/deepseek", async (c) => {
 
 	const reasoning = (c.req.query("reasoning") || "").toLowerCase();
 	if (reasoning !== "" && REASONING_MODES.indexOf(reasoning) < 0) {
-		return c.json({ error: "Invalid reasoning mode. Use: none, minimal, low, medium, high, xhigh, max" }, 202);
+		return c.json(
+			{
+				error: "Invalid reasoning mode. Use: none, minimal, low, medium, high, xhigh, max",
+			},
+			202,
+		);
 	}
 
 	const loaded = loadChatConversation(c.req.query("conversation"));

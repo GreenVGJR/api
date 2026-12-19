@@ -428,7 +428,13 @@ export const twitterKey = async function twitterKey(typeName: string) {
 				}
 				return ($tw(sel).toArray() as any[]).map((el: any) => {
 					const d = $tw(el).children().eq(0).children().eq(1).attr("d") ?? null;
-					return { children: [{ children: [null, { getAttribute: (k: string) => (k === "d" ? d : null) }] }] };
+					return {
+						children: [
+							{
+								children: [null, { getAttribute: (k: string) => (k === "d" ? d : null) }],
+							},
+						],
+					};
 				});
 			},
 			querySelector: (sel: string) => {
@@ -2161,7 +2167,10 @@ const qqFreshGuid = (): string => {
 };
 
 /** QQ Music session jar (y.qq.com cookies + stable guid), cached for an hour. */
-export const qqSession = async (): Promise<{ cookie: string; guid: string }> => {
+export const qqSession = async (): Promise<{
+	cookie: string;
+	guid: string;
+}> => {
 	const now = Date.now();
 	if (qqSessionCache && qqSessionCache.exp > now) return { cookie: qqSessionCache.cookie, guid: qqSessionCache.guid };
 	if (qqSessionInflight) return qqSessionInflight;
@@ -2169,7 +2178,9 @@ export const qqSession = async (): Promise<{ cookie: string; guid: string }> => 
 		try {
 			let cookie = qqSessionCache?.cookie || "";
 			try {
-				const res = await fetch("https://y.qq.com/", { headers: { ...commonHeaders, Referer: "https://y.qq.com/" } });
+				const res = await fetch("https://y.qq.com/", {
+					headers: { ...commonHeaders, Referer: "https://y.qq.com/" },
+				});
 				try {
 					await res.body?.cancel();
 				} catch {}

@@ -198,7 +198,11 @@ export async function createMusicStream(c: any, callback: (log: (msg: string) =>
 			}
 			const session = createMusicVsSession(String(ipLL), c.req.header("user-agent") || "");
 			if (getMusicWasmMode() !== "off") createMusicWasmSession(session.id, session.sid, String(ipLL), c.req.header("user-agent") || "");
-			const zvPrism = zzqfSeal({ p: "/music/verify", id: session.id, sid: session.sid });
+			const zvPrism = zzqfSeal({
+				p: "/music/verify",
+				id: session.id,
+				sid: session.sid,
+			});
 			const payload = JSON.stringify({
 				_challenge: true,
 				c: parts,
@@ -671,9 +675,14 @@ function cleanupEmbeds(embeds: any[]): any[] {
 	});
 }
 
-export function normalizeMessagePayload(input: any): { payload?: any; error?: string } {
+export function normalizeMessagePayload(input: any): {
+	payload?: any;
+	error?: string;
+} {
 	if (typeof input !== "object" || input === null || Array.isArray(input)) {
-		return { error: 'Content must be a JSON object (e.g. {"content":"...","embeds":[...]})' };
+		return {
+			error: 'Content must be a JSON object (e.g. {"content":"...","embeds":[...]})',
+		};
 	}
 
 	if (isComponentsV2Payload(input)) {
@@ -697,7 +706,9 @@ export function normalizeMessagePayload(input: any): { payload?: any; error?: st
 				return { error: "Each top-level component must be an object" };
 			}
 			if (!TOP_LEVEL_COMPONENT_TYPES.has(Number(component.type))) {
-				return { error: `Component type ${String(component.type)} cannot be sent at the top level` };
+				return {
+					error: `Component type ${String(component.type)} cannot be sent at the top level`,
+				};
 			}
 		}
 		delete input.content;
@@ -712,7 +723,9 @@ export function normalizeMessagePayload(input: any): { payload?: any; error?: st
 				return { error: "Each top-level component must be an object" };
 			}
 			if (Number(component.type) !== 1) {
-				return { error: "Only action rows can be sent at the top level without Components V2" };
+				return {
+					error: "Only action rows can be sent at the top level without Components V2",
+				};
 			}
 		}
 	}

@@ -72,7 +72,10 @@ const getCachedMetadata = (key: string): CustomSearchResult | null | undefined =
 
 const setCachedMetadata = (key: string, value: CustomSearchResult | null): void => {
 	metadataCache.delete(key);
-	metadataCache.set(key, { value, exp: Date.now() + (value ? METADATA_TTL_MS : METADATA_FAILURE_TTL_MS) });
+	metadataCache.set(key, {
+		value,
+		exp: Date.now() + (value ? METADATA_TTL_MS : METADATA_FAILURE_TTL_MS),
+	});
 	while (metadataCache.size > METADATA_CACHE_MAX) {
 		const oldest = metadataCache.keys().next().value;
 		if (oldest === undefined) break;

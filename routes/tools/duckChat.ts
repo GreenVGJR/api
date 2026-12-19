@@ -27,7 +27,12 @@ for (const [path, spec] of Object.entries(DUCK_ENDPOINTS)) {
 				return c.json({ error: "This model does not support reasoning mode" }, 202);
 			}
 			if (spec.reasoning.indexOf(reasoning) < 0) {
-				return c.json({ error: `Invalid reasoning mode. This model supports: ${spec.reasoning.join(", ")}` }, 202);
+				return c.json(
+					{
+						error: `Invalid reasoning mode. This model supports: ${spec.reasoning.join(", ")}`,
+					},
+					202,
+				);
 			}
 		}
 

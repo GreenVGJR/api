@@ -313,7 +313,16 @@ export { userAgent, userAgent_mobile, discordUserAgent, commonHeaders };
 const TIKTOK_WEB_UA = userAgentChrome;
 const TIKTOK_WEB_UA_VERSION = TIKTOK_WEB_UA.replace("Mozilla/", "");
 const TIKTOK_WEB_SEARCH_CODE = '{"tiktok":{"client_params_x":{"search_engine":{"ies_mt_user_live_video_card_use_libra":1,"mt_search_general_user_live_card":1}},"search_server":{}}}';
-const TIKTOK_WEB_SIGN_OPTS = { ubcode: 14, canvas: 411533585, version: "5.3.2", scm_version: "1.0.0.417", total_reqs: 6, enc_reqs: 1, envcode: 1, field_53: "www.tiktok.com/search" };
+const TIKTOK_WEB_SIGN_OPTS = {
+	ubcode: 14,
+	canvas: 411533585,
+	version: "5.3.2",
+	scm_version: "1.0.0.417",
+	total_reqs: 6,
+	enc_reqs: 1,
+	envcode: 1,
+	field_53: "www.tiktok.com/search",
+};
 
 const HTTP_URL_RE = /^https?:\/\//;
 const WS_COLLAPSE_RE = /\s+/g;
@@ -954,7 +963,12 @@ const primeFlickrCookies = async (force = false): Promise<string> => {
 		const session: any = flickrCloakSession();
 		for (const [name, value] of Object.entries(jar)) {
 			try {
-				session.setCookie(name, value, { domain: ".flickr.com", path: "/", secure: true, sameSite: "Lax" });
+				session.setCookie(name, value, {
+					domain: ".flickr.com",
+					path: "/",
+					secure: true,
+					sameSite: "Lax",
+				});
 			} catch {}
 		}
 		return Object.keys(jar).length > 0;
@@ -1003,7 +1017,12 @@ const flickrApiGet = async (url: string): Promise<{ status: number; json: any | 
 	for (let attempt = 0; attempt < 3; attempt++) {
 		try {
 			const cookie = await primeFlickrCookies(attempt === 1);
-			const res: any = await flickrCloakSession().get(url, { headers: { Accept: "application/json", ...(cookie ? { Cookie: cookie } : {}) } });
+			const res: any = await flickrCloakSession().get(url, {
+				headers: {
+					Accept: "application/json",
+					...(cookie ? { Cookie: cookie } : {}),
+				},
+			});
 			const status = Number(res?.statusCode ?? res?.status ?? 0);
 			const text = String(res?.text ?? "");
 			lastStatus = status;
@@ -1149,7 +1168,13 @@ export const YTVideo = async function YTVideo(que: string, deepSearch: boolean =
 								...(poTokenCache?.visitor_data ? { visitorData: poTokenCache.visitor_data } : {}),
 							},
 						},
-						...(poTokenCache?.po_token ? { serviceIntegrityDimensions: { poToken: poTokenCache.po_token } } : {}),
+						...(poTokenCache?.po_token
+							? {
+									serviceIntegrityDimensions: {
+										poToken: poTokenCache.po_token,
+									},
+								}
+							: {}),
 					});
 
 					return await fetch("https://m.youtube.com/youtubei/v1/search?prettyPrint=false&fields=contents.twoColumnSearchResultsRenderer.primaryContents.sectionListRenderer.contents.itemSectionRenderer.contents", {
@@ -1330,13 +1355,19 @@ export const YTVideo = async function YTVideo(que: string, deepSearch: boolean =
 
 			if (alk.length === 0) {
 				return {
-					result: { error: "This search may be inappropriate, Youtube asking to sign-in" },
+					result: {
+						error: "This search may be inappropriate, Youtube asking to sign-in",
+					},
 					alkCount: 0,
 					shortsCount: finalTask2.length,
 				};
 			}
 
-			return { result: { searchParams: queryId, data: alk?.concat(finalTask2) }, alkCount: alk.length, shortsCount: finalTask2.length };
+			return {
+				result: { searchParams: queryId, data: alk?.concat(finalTask2) },
+				alkCount: alk.length,
+				shortsCount: finalTask2.length,
+			};
 		};
 
 		const first = await runSearch();
@@ -1873,7 +1904,12 @@ export const SPMixSearch = async function SPMixSearch(query: string, refresh_aut
 				includeEpisodeContentRatingsV2: true,
 			},
 			operationName: "searchTracks",
-			extensions: { persistedQuery: { version: 1, sha256Hash: "b02683192a98dde7966b5e6655a79eeb62713eab703eda9902c932818dd52751" } },
+			extensions: {
+				persistedQuery: {
+					version: 1,
+					sha256Hash: "b02683192a98dde7966b5e6655a79eeb62713eab703eda9902c932818dd52751",
+				},
+			},
 		};
 
 		const searchRes = await fetch(`https://api-partner.spotify.com/pathfinder/v2/query`, {
@@ -2423,15 +2459,26 @@ const tiktokWebApiGet = async (path: string, params: Array<[string, string]>, re
 	const sp = new URLSearchParams();
 	for (const [k, v] of params) sp.append(k, v);
 	const baseQs = sp.toString();
-	const dynosaur = webDynosaurEncrypt(baseQs, "", TIKTOK_WEB_UA, { ...TIKTOK_WEB_SIGN_OPTS, field_53: "www.tiktok.com" });
+	const dynosaur = webDynosaurEncrypt(baseQs, "", TIKTOK_WEB_UA, {
+		...TIKTOK_WEB_SIGN_OPTS,
+		field_53: "www.tiktok.com",
+	});
 	const preGnarly = `${baseQs}&X-Dynosaur=${dynosaur}`;
-	const gnarly = webGnarlyEncrypt(`${preGnarly}&X-Bogus=1`, "", TIKTOK_WEB_UA, { ...TIKTOK_WEB_SIGN_OPTS, enc_reqs: 6 });
+	const gnarly = webGnarlyEncrypt(`${preGnarly}&X-Bogus=1`, "", TIKTOK_WEB_UA, {
+		...TIKTOK_WEB_SIGN_OPTS,
+		enc_reqs: 6,
+	});
 	const url = `https://www.tiktok.com${path}?${preGnarly}&X-Bogus=1&X-Gnarly=${gnarly}`;
 
 	try {
 		const ttwid = /ttwid=([^;]+)/.exec(sess.cookie || "")?.[1] || "";
 		const csrf = /tt_csrf_token=([^;]+)/.exec(sess.cookie || "")?.[1] || "";
-		if (ttwid) tiktokWebSearchCloak.setCookie("ttwid", decodeURIComponent(ttwid), { domain: ".tiktok.com", path: "/", secure: true });
+		if (ttwid)
+			tiktokWebSearchCloak.setCookie("ttwid", decodeURIComponent(ttwid), {
+				domain: ".tiktok.com",
+				path: "/",
+				secure: true,
+			});
 		if (csrf) tiktokWebSearchCloak.setCookie("tt_csrf_token", decodeURIComponent(csrf), { domain: ".tiktok.com", path: "/", secure: true });
 	} catch {}
 
@@ -2450,7 +2497,11 @@ const tiktokWebApiGet = async (path: string, params: Array<[string, string]>, re
 	const minted = String(res?.headers?.["x-ms-token"] || "");
 	if (minted) {
 		try {
-			tiktokWebSearchCloak.setCookie("msToken", minted, { domain: ".tiktok.com", path: "/", secure: true });
+			tiktokWebSearchCloak.setCookie("msToken", minted, {
+				domain: ".tiktok.com",
+				path: "/",
+				secure: true,
+			});
 		} catch {}
 	}
 	if (Number(res?.statusCode ?? 0) !== 200 || !text) {
@@ -2488,7 +2539,10 @@ const resolveTiktokPlayUrl = async (url?: string): Promise<string | null> => {
 	if (!playUrl) return null;
 	try {
 		const res = await fetch(playUrl, {
-			headers: { "User-Agent": TIKTOK_WEB_UA, Referer: "https://www.tiktok.com/" },
+			headers: {
+				"User-Agent": TIKTOK_WEB_UA,
+				Referer: "https://www.tiktok.com/",
+			},
 			redirect: "manual",
 			signal: AbortSignal.timeout(10_000),
 		});
@@ -3188,8 +3242,15 @@ export const KugouLyrics = async function KugouLyrics(que: string): Promise<any>
 
 const QQ_MUSICU = "https://u.y.qq.com/cgi-bin/musicu.fcg";
 
-async function qqContext(): Promise<{ headers: Record<string, string>; guid: string }> {
-	const headers: Record<string, string> = { ...commonHeaders, Referer: "https://y.qq.com/", Origin: "https://y.qq.com" };
+async function qqContext(): Promise<{
+	headers: Record<string, string>;
+	guid: string;
+}> {
+	const headers: Record<string, string> = {
+		...commonHeaders,
+		Referer: "https://y.qq.com/",
+		Origin: "https://y.qq.com",
+	};
 	try {
 		const sess = await qqSession();
 		if (sess.cookie) headers.cookie = sess.cookie;
@@ -3205,7 +3266,13 @@ function qqComm(guid: string): Record<string, any> {
 
 async function qqSearchSong(que: string): Promise<{ mid: string; id: number; name: string; singer: string } | null> {
 	const url = "https://c.y.qq.com/soso/fcgi-bin/search_for_qq_cp?g_tk=5381&uin=0&format=json&inCharset=utf-8&outCharset=utf-8&notice=0&platform=h5&needNewCode=1&w=" + encodeURIComponent(que) + "&zhidaqu=1&catZhida=1&t=0&flag_qc=1&ie=utf-8&sem=1&aggr=0&perpage=1&n=1&p=1&remoteplace=txt.yqq.song";
-	const res = await fetch(url, { headers: { ...commonHeaders, Referer: "https://y.qq.com/", Origin: "https://y.qq.com" } });
+	const res = await fetch(url, {
+		headers: {
+			...commonHeaders,
+			Referer: "https://y.qq.com/",
+			Origin: "https://y.qq.com",
+		},
+	});
 	if (!res.ok) return null;
 	const data: any = await res.json().catch(() => null);
 	const songs: any[] = data?.data?.song?.list || [];
@@ -3303,7 +3370,12 @@ export const QQLyrics = async function QQLyrics(que: string): Promise<any> {
 		const found = await qqFetchLyrics(song.id, song.name, song.singer, await ctxPromise);
 		if (!found.plain) return { data: null };
 		return {
-			data: { songmid: song.mid, songid: song.id, name: song.name, singer: song.singer },
+			data: {
+				songmid: song.mid,
+				songid: song.id,
+				name: song.name,
+				singer: song.singer,
+			},
 			lyrics: found.plain,
 			syncLyrics: found.synced,
 			footer: (song.singer ? song.singer + " - " : "") + song.name,
@@ -3889,7 +3961,15 @@ const translateDictFallback = async (text: string, sl: string, tl: string): Prom
 	}
 };
 
-const translateAtFallback = async (text: string, sl: string, tl: string): Promise<{ text: string; src: string | null; conf: number | null } | null> => {
+const translateAtFallback = async (
+	text: string,
+	sl: string,
+	tl: string,
+): Promise<{
+	text: string;
+	src: string | null;
+	conf: number | null;
+} | null> => {
 	try {
 		const res = await fetch("https://translate.googleapis.com/translate_a/single?client=at&sl=" + sl + "&tl=" + tl + "&dt=t&q=" + encodeURIComponent(text), {
 			headers: commonHeaders,
@@ -3922,7 +4002,12 @@ const translateCloudFallback = async (text: string, sl: string, tl: string): Pro
 				Referer: rx,
 				"X-Goog-Api-Key": key,
 			},
-			body: JSON.stringify({ q: text, target: tl, ...(sl !== "auto" ? { source: sl } : {}), format: "text" }),
+			body: JSON.stringify({
+				q: text,
+				target: tl,
+				...(sl !== "auto" ? { source: sl } : {}),
+				format: "text",
+			}),
 		});
 		if (!res.ok) return null;
 		const data: any = await res.json().catch(() => null);
@@ -5189,7 +5274,9 @@ export const pinterest = async function pinterest(que: string, type: string = "a
 						headers = buildHeaders(activeCookies);
 						continue;
 					}
-					return { error: "This network has been flagged and require to login" };
+					return {
+						error: "This network has been flagged and require to login",
+					};
 				}
 				headers = buildHeaders(activeCookies);
 				return buildResults(await req.json());
@@ -5235,7 +5322,9 @@ export const pinterest = async function pinterest(que: string, type: string = "a
 		}
 
 		if (!result) {
-			return { error: "Pins not found. Your query may violate terms of service" };
+			return {
+				error: "Pins not found. Your query may violate terms of service",
+			};
 		}
 		if ("data" in result && Array.isArray(result.data)) result.data = result.data.slice(0, limit_number);
 		return result;
@@ -5321,7 +5410,9 @@ export const pinterestExplore = async function pinterestExplore(que: string, rat
 						headers = buildHeaders(activeCookies);
 						continue;
 					}
-					return { error: "This network has been flagged and require to login" };
+					return {
+						error: "This network has been flagged and require to login",
+					};
 				}
 				headers = buildHeaders(activeCookies);
 				return buildResults(await req.json());
@@ -5368,7 +5459,9 @@ export const pinterestExplore = async function pinterestExplore(que: string, rat
 		}
 
 		if (!result) {
-			return { error: "Boards not found. Your query may violate terms of service" };
+			return {
+				error: "Boards not found. Your query may violate terms of service",
+			};
 		}
 		return result;
 	} catch (e) {
@@ -5388,11 +5481,25 @@ export const infoPinterest = async function infoPinterest(que: string) {
 		if (directPinId) {
 			try {
 				const widgetRes = await fetch(`https://widgets.pinterest.com/v3/pidgets/pins/info/?pin_ids=${directPinId}`, {
-					headers: { ...commonHeaders, Referer: "https://www.pinterest.com/" },
+					headers: {
+						...commonHeaders,
+						Referer: "https://www.pinterest.com/",
+					},
 				});
 				const widgetJson: any = await widgetRes.json().catch(() => null);
 				const pin = widgetJson?.data?.[0];
-				if (pin) return { data: [{ api_query: { endpoint_name: "v3_pin_info", pin_id: directPinId }, data: pin }] };
+				if (pin)
+					return {
+						data: [
+							{
+								api_query: {
+									endpoint_name: "v3_pin_info",
+									pin_id: directPinId,
+								},
+								data: pin,
+							},
+						],
+					};
 			} catch {}
 		}
 
@@ -5415,7 +5522,10 @@ export const infoPinterest = async function infoPinterest(que: string) {
 			if (widgetPath && seg0) {
 				try {
 					const widgetRes = await fetch(`https://widgets.pinterest.com${widgetPath}`, {
-						headers: { ...commonHeaders, Referer: "https://www.pinterest.com/" },
+						headers: {
+							...commonHeaders,
+							Referer: "https://www.pinterest.com/",
+						},
 					});
 					const widgetJson: any = await widgetRes.json().catch(() => null);
 					if (Array.isArray(widgetJson?.data?.pins) && widgetJson.data.pins.length > 0) {
@@ -5475,11 +5585,22 @@ export const infoPinterest = async function infoPinterest(que: string) {
 			if (pinId) {
 				try {
 					const widgetRes = await fetch(`https://widgets.pinterest.com/v3/pidgets/pins/info/?pin_ids=${pinId}`, {
-						headers: { ...commonHeaders, Referer: "https://www.pinterest.com/" },
+						headers: {
+							...commonHeaders,
+							Referer: "https://www.pinterest.com/",
+						},
 					});
 					const widgetJson: any = await widgetRes.json().catch(() => null);
 					const pin = widgetJson?.data?.[0];
-					if (pin) return { data: [{ api_query: { endpoint_name: "v3_pin_info", pin_id: pinId }, data: pin }] };
+					if (pin)
+						return {
+							data: [
+								{
+									api_query: { endpoint_name: "v3_pin_info", pin_id: pinId },
+									data: pin,
+								},
+							],
+						};
 				} catch {}
 			}
 		}
@@ -6703,8 +6824,18 @@ export const TiktokSearchVideo = async function TiktokSearchVideo(que: string, l
 			try {
 				const ttwid = /ttwid=([^;]+)/.exec(sess.cookie || "")?.[1] || "";
 				const csrf = /tt_csrf_token=([^;]+)/.exec(sess.cookie || "")?.[1] || "";
-				if (ttwid) tiktokWebSearchCloak.setCookie("ttwid", decodeURIComponent(ttwid), { domain: ".tiktok.com", path: "/", secure: true });
-				if (csrf) tiktokWebSearchCloak.setCookie("tt_csrf_token", csrf, { domain: ".tiktok.com", path: "/", secure: true });
+				if (ttwid)
+					tiktokWebSearchCloak.setCookie("ttwid", decodeURIComponent(ttwid), {
+						domain: ".tiktok.com",
+						path: "/",
+						secure: true,
+					});
+				if (csrf)
+					tiktokWebSearchCloak.setCookie("tt_csrf_token", csrf, {
+						domain: ".tiktok.com",
+						path: "/",
+						secure: true,
+					});
 			} catch {}
 
 			const res: any = await tiktokWebSearchCloak.get(url, {
@@ -6723,7 +6854,11 @@ export const TiktokSearchVideo = async function TiktokSearchVideo(que: string, l
 			const minted = String(res?.headers?.["x-ms-token"] || "");
 			if (minted) {
 				try {
-					tiktokWebSearchCloak.setCookie("msToken", minted, { domain: ".tiktok.com", path: "/", secure: true });
+					tiktokWebSearchCloak.setCookie("msToken", minted, {
+						domain: ".tiktok.com",
+						path: "/",
+						secure: true,
+					});
 				} catch {}
 			}
 			if (Number(res?.statusCode ?? 0) !== 200 || !text) {
@@ -6850,7 +6985,10 @@ export const TiktokSearchLive = async function TiktokSearchLive(que: string, lim
 			return { error: "Tiktok blocked this request" };
 		}
 		if (payload?.status_code !== 0) {
-			return { error: payload?.status_msg || "Tiktok blocked this request", status_code: payload?.status_code };
+			return {
+				error: payload?.status_msg || "Tiktok blocked this request",
+				status_code: payload?.status_code,
+			};
 		}
 		const rawItems = Array.isArray(payload?.data) ? payload.data : [];
 		const data = rawItems.slice(0, Math.min(Math.max(limit || 1, 1), 20)).map((item: any) => {
@@ -7076,9 +7214,15 @@ export const TiktokFeed = async function TiktokFeed(region_code: string = "") {
 	const sp = new URLSearchParams();
 	for (const [k, v] of params) sp.append(k, v);
 	const baseQs = sp.toString();
-	const dynosaur = webDynosaurEncrypt(baseQs, "", TIKTOK_WEB_UA, { ...TIKTOK_WEB_SIGN_OPTS, field_53: "www.tiktok.com" });
+	const dynosaur = webDynosaurEncrypt(baseQs, "", TIKTOK_WEB_UA, {
+		...TIKTOK_WEB_SIGN_OPTS,
+		field_53: "www.tiktok.com",
+	});
 	const preGnarly = `${baseQs}&X-Dynosaur=${dynosaur}&msToken=`;
-	const gnarly = webGnarlyEncrypt(`${preGnarly}&X-Bogus=1`, "", TIKTOK_WEB_UA, { ...TIKTOK_WEB_SIGN_OPTS, enc_reqs: 6 });
+	const gnarly = webGnarlyEncrypt(`${preGnarly}&X-Bogus=1`, "", TIKTOK_WEB_UA, {
+		...TIKTOK_WEB_SIGN_OPTS,
+		enc_reqs: 6,
+	});
 	const signedUrl = `https://www.tiktok.com/api/recommend/item_list/?${preGnarly}&X-Bogus=1&X-Gnarly=${gnarly}`;
 	const headers = {
 		...commonHeaders,
@@ -7727,7 +7871,10 @@ export const infoTwitterUser = async function infoTwitterUser(que: string, refre
 			},
 		};
 
-		return { _warning: "This endpoint may stop working in future due to ongoing migration from Twitter", data: finalres?.rest_id ? finalres : null };
+		return {
+			_warning: "This endpoint may stop working in future due to ongoing migration from Twitter",
+			data: finalres?.rest_id ? finalres : null,
+		};
 	} catch (e) {
 		console.error(e);
 		return null;
@@ -7921,7 +8068,10 @@ export const robloxAudio = async function robloxAudio(que: string) {
 			"Sec-Fetch-Mode": "cors",
 			"Sec-Fetch-Site": "same-site",
 		};
-		const deliveryHeaders = { ...apiHeaders, "Content-Type": "application/json" };
+		const deliveryHeaders = {
+			...apiHeaders,
+			"Content-Type": "application/json",
+		};
 		const mapWithConcurrency = async <T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> => {
 			const results = new Array<R>(items.length);
 			let index = 0;
@@ -8110,7 +8260,14 @@ export const RobloxUsers = async function RobloxUsers(que: string) {
 
 		const [thumbnailData, profileData, userDetailsById] = await Promise.all([
 			(async () => {
-				const mapped = new Map<number, { headshot: string | null; background: string | null; full: string | null }>();
+				const mapped = new Map<
+					number,
+					{
+						headshot: string | null;
+						background: string | null;
+						full: string | null;
+					}
+				>();
 				try {
 					const thumbRes: any = await hcSession.post("https://thumbnails.roblox.com/v1/batch?urlLocale=en_us", {
 						headers: { ...commonHeaders, "Content-Type": "application/json" },
@@ -8250,7 +8407,11 @@ export const RobloxUsers = async function RobloxUsers(que: string) {
 			for (let attempt = 0; attempt < 3 && pending.size > 0; attempt++) {
 				if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 400 * attempt));
 				try {
-					const params = new URLSearchParams({ assetIds: Array.from(pending).join(","), size: "512x512", format: "Png" });
+					const params = new URLSearchParams({
+						assetIds: Array.from(pending).join(","),
+						size: "512x512",
+						format: "Png",
+					});
 					const response: any = await hcSession.get(`https://thumbnails.roblox.com/v1/assets?${params}`, { headers: { ...commonHeaders } });
 					if (!hcOk(response)) continue;
 					const result: any = hcJson(response) || {};
@@ -8282,7 +8443,10 @@ export const RobloxUsers = async function RobloxUsers(que: string) {
 						const result: any = hcJson(response) || {};
 						for (const thumbnail of Array.isArray(result?.data) ? result.data : []) {
 							if (thumbnail?.state === "Completed" && thumbnail?.imageUrl) {
-								completed.push({ targetId: thumbnail.targetId, imageUrl: thumbnail.imageUrl });
+								completed.push({
+									targetId: thumbnail.targetId,
+									imageUrl: thumbnail.imageUrl,
+								});
 							}
 						}
 					}
@@ -8613,7 +8777,10 @@ export const RedditPost = async (url: string, refresh_auth: boolean = false): Pr
 		try {
 			const urlRedirect = await fetch(url, {
 				method: "HEAD",
-				headers: { ...commonHeaders, ...(redditCookies ? { Cookie: redditCookies } : {}) },
+				headers: {
+					...commonHeaders,
+					...(redditCookies ? { Cookie: redditCookies } : {}),
+				},
 			});
 			if (/reddit\.com/i.test(urlRedirect.url)) redditCookies = syncRedditCookies(urlRedirect, redditCookies);
 			const location = urlRedirect.url;
@@ -8774,7 +8941,12 @@ const getRedgifsToken = async (): Promise<string> => {
 	if (redgifsToken && Date.now() < redgifsTokenExpiry) return redgifsToken;
 	try {
 		const res = await fetch("https://api.redgifs.com/v2/auth/temporary", {
-			headers: { ...commonHeaders, Accept: "application/json", Origin: "https://www.redgifs.com", Referer: "https://www.redgifs.com/" },
+			headers: {
+				...commonHeaders,
+				Accept: "application/json",
+				Origin: "https://www.redgifs.com",
+				Referer: "https://www.redgifs.com/",
+			},
 		});
 		const json: any = await res.json();
 		const token = typeof json?.token === "string" ? json.token : "";
@@ -8798,7 +8970,13 @@ const fetchRedgifs = async (id: string): Promise<{ media: string | null; poster:
 		if (!token) return { media: null, poster: null };
 		try {
 			const res = await fetch(`https://api.redgifs.com/v2/gifs/${encodeURIComponent(id)}`, {
-				headers: { ...commonHeaders, Accept: "application/json", Authorization: `Bearer ${token}`, Origin: "https://www.redgifs.com", Referer: "https://www.redgifs.com/" },
+				headers: {
+					...commonHeaders,
+					Accept: "application/json",
+					Authorization: `Bearer ${token}`,
+					Origin: "https://www.redgifs.com",
+					Referer: "https://www.redgifs.com/",
+				},
 			});
 			if (res.status === 401 || res.status === 403) {
 				redgifsToken = "";
@@ -8829,12 +9007,20 @@ export const RedditDownload = async (url: string, refresh_auth: boolean = false)
 			...extra,
 		});
 		const redditGet = async (target: string, extra: Record<string, string> = {}, method = "GET"): Promise<Response> => {
-			let res = await fetch(target, { method, headers: headers(extra), redirect: "follow" });
+			let res = await fetch(target, {
+				method,
+				headers: headers(extra),
+				redirect: "follow",
+			});
 			redditCookies = syncRedditCookies(res, redditCookies);
 			if (res.status === 403 && !refreshed) {
 				refreshed = true;
 				redditCookies = (await refreshRedditAuth()) || redditCookies;
-				res = await fetch(target, { method, headers: headers(extra), redirect: "follow" });
+				res = await fetch(target, {
+					method,
+					headers: headers(extra),
+					redirect: "follow",
+				});
 				redditCookies = syncRedditCookies(res, redditCookies);
 			}
 			return res;
@@ -8895,7 +9081,10 @@ export const RedditDownload = async (url: string, refresh_auth: boolean = false)
 		if (!media && !images.length) {
 			const embedBase = canonical.replace(/^https?:\/\/www\.reddit\.com/i, "https://embed.reddit.com").replace(/\?.*$/, "");
 			const embedUrl = `${embedBase}${embedBase.includes("?") ? "&" : "?"}render-mode=partial`;
-			const embed = await redditGet(embedUrl, { Accept: "text/vnd.reddit.partial+html, text/html, */*", Referer: "https://www.reddit.com/" });
+			const embed = await redditGet(embedUrl, {
+				Accept: "text/vnd.reddit.partial+html, text/html, */*",
+				Referer: "https://www.reddit.com/",
+			});
 			if (embed.status === 200) {
 				embedHtml = await embed.text();
 				if (embedHtml.includes("<shreddit-player") || embedHtml.includes("i.redd.it") || embedHtml.includes("preview.redd.it")) {
@@ -9354,7 +9543,11 @@ const resolveShareUrl = async function resolveShareUrl(url: string): Promise<str
 	if (!url) return url;
 	try {
 		const res: any = await fetch(url, {
-			headers: { ...commonHeaders, Referer: "https://www.google.com/", ...(/instagram\.com\/share\//.test(url) ? { "User-Agent": userAgent_mobile } : {}) },
+			headers: {
+				...commonHeaders,
+				Referer: "https://www.google.com/",
+				...(/instagram\.com\/share\//.test(url) ? { "User-Agent": userAgent_mobile } : {}),
+			},
 			redirect: "follow",
 			signal: AbortSignal.timeout(15000),
 		});
@@ -10028,7 +10221,9 @@ export async function googleImageReverse(url: string) {
 			return { error: "Rate-limited" };
 		}
 		if (v.status === 451) {
-			return { error: "This image contains content that is restricted for accessing" };
+			return {
+				error: "This image contains content that is restricted for accessing",
+			};
 		}
 		const vj: any = await v.json().catch(() => null);
 
@@ -10131,8 +10326,7 @@ const downloadLensImage = async (
 		let width = 0;
 		let height = 0;
 		try {
-			const sharp = (await import("sharp")).default;
-			const meta = await sharp(buf).metadata();
+			const meta = await new Bun.Image(buf).metadata();
 			width = Number(meta.width) || 0;
 			height = Number(meta.height) || 0;
 		} catch {}
@@ -10189,7 +10383,12 @@ const postLensUpload = async (
 		height: number;
 	},
 	filename: string,
-): Promise<{ location: string; html: string; challenged: boolean; rateLimited: boolean }> => {
+): Promise<{
+	location: string;
+	html: string;
+	challenged: boolean;
+	rateLimited: boolean;
+}> => {
 	const { body, contentType } = buildLensMultipart(image, filename);
 	const res = await fetch(lensUploadUrl(), {
 		method: "POST",
@@ -10216,7 +10415,12 @@ const postLensUpload = async (
 	if (res.status === 429) return { location: "", html: "", challenged: true, rateLimited: true };
 	if (res.status >= 400) return { location: "", html: "", challenged: true, rateLimited: false };
 	const challenged = isLensBlocked(html);
-	return { location: "", html: challenged ? "" : html, challenged, rateLimited: false };
+	return {
+		location: "",
+		html: challenged ? "" : html,
+		challenged,
+		rateLimited: false,
+	};
 };
 
 const renderLensResults = async (location: string): Promise<{ html: string; ok: boolean }> => {
@@ -11826,7 +12030,11 @@ export async function HauntProfile(query: string): Promise<any> {
 				}
 				if (obj.trackKind === "project" && typeof obj.href === "string") {
 					const meta = findProjectMeta(obj.trackId);
-					projects.push({ ...(meta.title ? { title: meta.title } : {}), ...(meta.description ? { description: meta.description } : {}), url: obj.href });
+					projects.push({
+						...(meta.title ? { title: meta.title } : {}),
+						...(meta.description ? { description: meta.description } : {}),
+						url: obj.href,
+					});
 				}
 			}
 			const values = Array.isArray(obj) ? obj : Object.values(obj);
@@ -11848,7 +12056,11 @@ export async function HauntProfile(query: string): Promise<any> {
 
 		let description: string | null = null;
 		let timeZone: string | null = null;
-		const widgetConfigs: Array<{ platform: string; type: string; identifier: string }> = [];
+		const widgetConfigs: Array<{
+			platform: string;
+			type: string;
+			identifier: string;
+		}> = [];
 		const seenWidgets = new Set<string>();
 		const nodeText = (n: any): string => {
 			if (typeof n === "string") return n;
@@ -11869,7 +12081,11 @@ export async function HauntProfile(query: string): Promise<any> {
 					const key = `${o.platform}:${o.type}:${o.identifier}`;
 					if (!seenWidgets.has(key) && o.platform !== "audio") {
 						seenWidgets.add(key);
-						widgetConfigs.push({ platform: o.platform, type: o.type, identifier: o.identifier });
+						widgetConfigs.push({
+							platform: o.platform,
+							type: o.type,
+							identifier: o.identifier,
+						});
 					}
 				}
 			}
@@ -13479,8 +13695,7 @@ export const DiscordCreateSticker = async (token: string, guildId: string, paylo
 		let fileBytes = new Uint8Array(arrayBuffer);
 		if (shouldConvertToPng) {
 			try {
-				const sharp = (await import("sharp")).default;
-				fileBytes = new Uint8Array(await sharp(Buffer.from(fileBytes)).rotate().png({ compressionLevel: 9, adaptiveFiltering: true }).toBuffer());
+				fileBytes = new Uint8Array(await new Bun.Image(Buffer.from(fileBytes)).png({ compressionLevel: 9 }).toBuffer());
 			} catch (err: any) {
 				return {
 					error: `Failed to convert sticker image to PNG: ${err?.message || err}`,
@@ -15770,9 +15985,25 @@ const fillGoogleImageInfo = (info: GoogleImageMeta, fields: any): void => {
 	}
 };
 
-const extractGoogleImageEntries = (html: string): Array<{ key: string; thumb: string; thumbW: number; thumbH: number; original: string; info: GoogleImageMeta }> => {
+const extractGoogleImageEntries = (
+	html: string,
+): Array<{
+	key: string;
+	thumb: string;
+	thumbW: number;
+	thumbH: number;
+	original: string;
+	info: GoogleImageMeta;
+}> => {
 	const js = lensUnescapeJs(html);
-	const out: Array<{ key: string; thumb: string; thumbW: number; thumbH: number; original: string; info: GoogleImageMeta }> = [];
+	const out: Array<{
+		key: string;
+		thumb: string;
+		thumbW: number;
+		thumbH: number;
+		original: string;
+		info: GoogleImageMeta;
+	}> = [];
 	GOOGLE_IMG_ENTRY_RE.lastIndex = 0;
 	let m: RegExpExecArray | null;
 	while ((m = GOOGLE_IMG_ENTRY_RE.exec(js))) {
@@ -16347,7 +16578,12 @@ const yahooParseSitelinks = (block: string): any[] => {
 			const linkTitle = decodeHTML(lm[2].replace(TAG_STRIP_RE, "")).replace(WS_COLLAPSE_RE, " ").trim();
 			if (linkUrl && linkTitle) links.push({ title: linkTitle, url: linkUrl });
 		}
-		out.push({ title, url, ...(description ? { description } : {}), ...(links.length ? { links } : {}) });
+		out.push({
+			title,
+			url,
+			...(description ? { description } : {}),
+			...(links.length ? { links } : {}),
+		});
 	}
 	return out;
 };
@@ -16472,10 +16708,18 @@ const yahooCloakSession = (): any => {
 		});
 	}
 	try {
-		yahooCloakSessionRef.setCookie("guccounter", "1", { domain: ".yahoo.com", path: "/", secure: true });
+		yahooCloakSessionRef.setCookie("guccounter", "1", {
+			domain: ".yahoo.com",
+			path: "/",
+			secure: true,
+		});
 		// vm=p = "Off - do not filter results" (r = strict, i = moderate). Without
 		// this, literal queries like "nsfw" get an adultRegion notice instead of images.
-		yahooCloakSessionRef.setCookie("sB", "vm=p&pn=10&rw=new&v=1&userset=true", { domain: ".yahoo.com", path: "/", secure: true });
+		yahooCloakSessionRef.setCookie("sB", "vm=p&pn=10&rw=new&v=1&userset=true", {
+			domain: ".yahoo.com",
+			path: "/",
+			secure: true,
+		});
 	} catch {}
 	return yahooCloakSessionRef;
 };
@@ -16518,11 +16762,17 @@ const yahooCloakFetch = async (url: string): Promise<{ html: string; status: num
 	await yahooCloakAcquire();
 	try {
 		const res: any = await yahooCloakSession().get(url, {
-			headers: { Referer: "https://search.yahoo.com/", "Accept-Language": "en-US,en;q=0.9" },
+			headers: {
+				Referer: "https://search.yahoo.com/",
+				"Accept-Language": "en-US,en;q=0.9",
+			},
 			fetchMode: "navigate",
 		});
 		mergeYahooCloakCookies(res?.cookies);
-		return { html: String(res?.text ?? ""), status: Number(res?.statusCode ?? 0) };
+		return {
+			html: String(res?.text ?? ""),
+			status: Number(res?.statusCode ?? 0),
+		};
 	} catch {
 		return null;
 	} finally {
@@ -16886,7 +17136,11 @@ const bingCloakSession = (): any => {
 	}
 	try {
 		// Keep SafeSearch off even if Bing re-issues a default SRCHHPGUSR later.
-		bingCloakSessionRef.setCookie("SRCHHPGUSR", "SRCHLANG=en&ADLT=OFF", { domain: ".bing.com", path: "/", secure: true });
+		bingCloakSessionRef.setCookie("SRCHHPGUSR", "SRCHLANG=en&ADLT=OFF", {
+			domain: ".bing.com",
+			path: "/",
+			secure: true,
+		});
 	} catch {}
 	return bingCloakSessionRef;
 };
@@ -16929,11 +17183,17 @@ const bingCloakFetch = async (url: string): Promise<{ html: string; status: numb
 	await bingCloakAcquire();
 	try {
 		const res: any = await bingCloakSession().get(url, {
-			headers: { Referer: "https://www.bing.com/", "Accept-Language": "en-US,en;q=0.9" },
+			headers: {
+				Referer: "https://www.bing.com/",
+				"Accept-Language": "en-US,en;q=0.9",
+			},
 			fetchMode: "navigate",
 		});
 		mergeBingCloakCookies(res?.cookies);
-		return { html: String(res?.text ?? ""), status: Number(res?.statusCode ?? 0) };
+		return {
+			html: String(res?.text ?? ""),
+			status: Number(res?.statusCode ?? 0),
+		};
 	} catch {
 		return null;
 	} finally {
@@ -16944,7 +17204,10 @@ const bingCloakFetch = async (url: string): Promise<{ html: string; status: numb
 export const warmBingCookies = async (): Promise<boolean> => {
 	try {
 		const res: any = await bingCloakSession().get("https://www.bing.com/", {
-			headers: { Referer: "https://www.bing.com/?cc=sg&setlang=en", "Accept-Language": "en-US,en;q=0.9" },
+			headers: {
+				Referer: "https://www.bing.com/?cc=sg&setlang=en",
+				"Accept-Language": "en-US,en;q=0.9",
+			},
 			fetchMode: "navigate",
 		});
 		mergeBingCloakCookies(res?.cookies);
@@ -18108,7 +18371,13 @@ export const LastfmProfile = async function LastfmProfile(query: string) {
 		if (!artists.length) {
 			const listIdx = search.text.indexOf("artist-results");
 			const fh = listIdx >= 0 ? search.text.slice(listIdx).match(/<a\s[^>]*href="(\/music\/[^"]+)"/)?.[1] : null;
-			if (fh) artists.push({ name: null, url: absUrl(fh), listeners: null, image: null });
+			if (fh)
+				artists.push({
+					name: null,
+					url: absUrl(fh),
+					listeners: null,
+					image: null,
+				});
 		}
 		if (!artists.length) return (await apiFallback(query)) || { data: null };
 		const topHref = artists[0].url.replace("https://www.last.fm", "");
@@ -18140,7 +18409,12 @@ export const LastfmProfile = async function LastfmProfile(query: string) {
 			let latestRelease: any = null;
 			{
 				const lr = html.match(/Latest release[\s\S]*?<a\s[^>]*href="(\/music\/[^"]+)"[^>]*>([^<]+)<\/a>[\s\S]*?artist-header-featured-items-item-date[\s\S]*?>\s*([^<]+?)\s*<\/p>/);
-				if (lr) latestRelease = { name: decodeHTML(lr[2].trim()), url: absUrl(lr[1]), releasedAt: decodeHTML(lr[3].trim()) };
+				if (lr)
+					latestRelease = {
+						name: decodeHTML(lr[2].trim()),
+						url: absUrl(lr[1]),
+						releasedAt: decodeHTML(lr[3].trim()),
+					};
 			}
 
 			const topTracks: any[] = [];
@@ -18194,7 +18468,11 @@ export const LastfmProfile = async function LastfmProfile(query: string) {
 					const item = m[0];
 					const sm = item.match(/<a\s[^>]*href="(\/music\/[^"]+)"[^>]*>([^<]+)<\/a>/);
 					if (!sm) continue;
-					similarArtists.push({ name: decodeHTML(sm[2].trim()), url: absUrl(sm[1]), image: sizedImage(item.match(/<img[^>]*src="([^"]+)"/)?.[1] || null) });
+					similarArtists.push({
+						name: decodeHTML(sm[2].trim()),
+						url: absUrl(sm[1]),
+						image: sizedImage(item.match(/<img[^>]*src="([^"]+)"/)?.[1] || null),
+					});
 				}
 			}
 
@@ -20543,7 +20821,10 @@ let duckStackExpire = 0;
 async function getDuckFeMeta(): Promise<{ stack: string; feVersion: string }> {
 	if (DUCK_STACK && Date.now() < duckStackExpire) return { stack: DUCK_STACK, feVersion: DUCK_FE_VERSION };
 	try {
-		const res = await fetch("https://duck.ai/", { headers: { "User-Agent": DUCK_UA }, signal: AbortSignal.timeout(10000) });
+		const res = await fetch("https://duck.ai/", {
+			headers: { "User-Agent": DUCK_UA },
+			signal: AbortSignal.timeout(10000),
+		});
 		if (!res.ok) throw new Error(DUCK_FAIL);
 		const html = await res.text();
 		const entry = html.match(/(?:https:\/\/duck\.ai)?\/dist\/duckai-dist\/entry\.duckai\.[a-z0-9]+\.js/i)?.[0];
@@ -20554,7 +20835,10 @@ async function getDuckFeMeta(): Promise<{ stack: string; feVersion: string }> {
 		const feVersion = tag && sha ? `${tag}-${sha}` : "";
 		let stack = `Error\n    at l (${bundleUrl}:2:2161892)`;
 		try {
-			const bundleRes = await fetch(bundleUrl, { headers: { "User-Agent": DUCK_UA }, signal: AbortSignal.timeout(15000) });
+			const bundleRes = await fetch(bundleUrl, {
+				headers: { "User-Agent": DUCK_UA },
+				signal: AbortSignal.timeout(15000),
+			});
 			if (bundleRes.ok) {
 				const bundleText = await bundleRes.text();
 				const line2 = bundleText.split("\n")[1] || "";
@@ -20642,7 +20926,9 @@ function duckChatHeaders(): Record<string, string> {
 
 async function duckSessionCookie(): Promise<string> {
 	if (duckCookie && duckCookieExpire > Date.now()) return duckCookie;
-	const res = await fetch(DUCK_ORIGIN + "/duckchat/v1/capabilities", { headers: duckHeaders() });
+	const res = await fetch(DUCK_ORIGIN + "/duckchat/v1/capabilities", {
+		headers: duckHeaders(),
+	});
 	const raw = res.headers.get("set-cookie") || "";
 	const match = /duckai_experiment_image-generation-model=([^;,\s]+)/.exec(raw);
 	if (res.status === 200 && match) {
@@ -20660,7 +20946,12 @@ async function duckChallenge(): Promise<string> {
 		duckNext = null;
 	} else {
 		const res = await fetch(DUCK_ORIGIN + "/duckchat/v1/status", {
-			headers: { ...duckHeaders(), "x-vqd-accept": "1", "cache-control": "no-store", cookie: await duckSessionCookie() },
+			headers: {
+				...duckHeaders(),
+				"x-vqd-accept": "1",
+				"cache-control": "no-store",
+				cookie: await duckSessionCookie(),
+			},
 		});
 		if (res.status === 429) {
 			duckCooldownUntil = Date.now() + DUCK_COOLDOWN_MS;
@@ -20684,13 +20975,28 @@ async function duckChallenge(): Promise<string> {
 
 	try {
 		const win = dom.window as any;
-		Object.defineProperty(win.navigator, "userAgent", { get: () => DUCK_UA, configurable: true });
-		Object.defineProperty(win.navigator, "webdriver", { get: () => false, configurable: true });
+		Object.defineProperty(win.navigator, "userAgent", {
+			get: () => DUCK_UA,
+			configurable: true,
+		});
+		Object.defineProperty(win.navigator, "webdriver", {
+			get: () => false,
+			configurable: true,
+		});
 		const proto = win.HTMLElement.prototype;
 		for (const key of ["offsetWidth", "offsetHeight", "scrollWidth", "scrollHeight", "clientWidth", "clientHeight"]) {
 			Object.defineProperty(proto, key, { get: () => 120, configurable: true });
 		}
-		proto.getBoundingClientRect = () => ({ x: 0, y: 0, width: 120, height: 120, top: 0, left: 0, right: 120, bottom: 120 });
+		proto.getBoundingClientRect = () => ({
+			x: 0,
+			y: 0,
+			width: 120,
+			height: 120,
+			top: 0,
+			left: 0,
+			right: 120,
+			bottom: 120,
+		});
 		win.getComputedStyle = () => ({ getPropertyValue: () => "block" });
 
 		const { stack } = await getDuckFeMeta();
@@ -20701,7 +21007,12 @@ async function duckChallenge(): Promise<string> {
 		const payload = {
 			...solved,
 			client_hashes: hashes,
-			meta: { ...(solved.meta || {}), origin: DUCK_ORIGIN, stack, duration: "192" },
+			meta: {
+				...(solved.meta || {}),
+				origin: DUCK_ORIGIN,
+				stack,
+				duration: "192",
+			},
 		};
 		return Buffer.from(JSON.stringify(payload), "utf8").toString("base64");
 	} finally {
@@ -20817,7 +21128,12 @@ async function duckOnce(model: string, prompt: string, turns: ChatTurn[], reason
 		const type = typeof parsed?.type === "string" ? parsed.type : "";
 		const overrideCode = typeof parsed?.overrideCode === "string" ? parsed.overrideCode : "";
 		const hasNext = !!res.headers.get("x-vqd-hash-1");
-		console.error("duckChat challenge rejected", { status: res.status, type: type || "ERR_CHALLENGE", overrideCode, hasNext });
+		console.error("duckChat challenge rejected", {
+			status: res.status,
+			type: type || "ERR_CHALLENGE",
+			overrideCode,
+			hasNext,
+		});
 		duckNext = null;
 		duckCookie = "";
 		duckCookieExpire = 0;
@@ -20885,6 +21201,232 @@ export async function duckChat(model: string, prompt: string, conversationId: st
 	}
 }
 
+export type DuckImagePartial = {
+	buffer: Buffer;
+	format: string;
+	mime: string;
+	width?: number;
+	height?: number;
+};
+
+export type DuckImageResult = DuckImagePartial & {
+	generationDurationMs?: number;
+	imageModelDisplayName?: string;
+	title?: string;
+};
+
+const DUCK_IMAGE_MAX_MS = 180_000;
+const DUCK_IMAGE_IDLE_MS = 60_000;
+
+function duckImageDims(value: unknown): number | undefined {
+	const n = Number(value);
+	return Number.isFinite(n) && n > 0 ? Math.round(n) : undefined;
+}
+
+function duckImageFormat(formatHint: unknown, buffer: Buffer): { format: string; mime: string } {
+	let format =
+		typeof formatHint === "string"
+			? formatHint
+					.toLowerCase()
+					.trim()
+					.replace(/^image\//, "")
+			: "";
+	if (format === "jpg") format = "jpeg";
+	if (format !== "jpeg" && format !== "png" && format !== "webp" && format !== "gif") {
+		if (buffer.length >= 4 && buffer[0] === 0xff && buffer[1] === 0xd8) format = "jpeg";
+		else if (buffer.length >= 8 && buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47) format = "png";
+		else if (buffer.length >= 12 && buffer.toString("ascii", 0, 4) === "RIFF" && buffer.toString("ascii", 8, 12) === "WEBP") format = "webp";
+		else if (buffer.length >= 6 && buffer.toString("ascii", 0, 3) === "GIF") format = "gif";
+		else format = "jpeg";
+	}
+	return { format, mime: format === "jpeg" ? "image/jpeg" : `image/${format}` };
+}
+
+function duckDecodeImage(value: string, formatHint?: unknown): { buffer: Buffer; format: string; mime: string } | null {
+	let raw = value.trim();
+	let hint = formatHint;
+	const dataUrl = /^data:([^;]+);base64,([\s\S]*)$/.exec(raw);
+	if (dataUrl) {
+		hint = dataUrl[1];
+		raw = dataUrl[2];
+	}
+	if (!raw) return null;
+	const buffer = Buffer.from(raw.replace(/\s+/g, ""), "base64");
+	if (!buffer.length) return null;
+	return { buffer, ...duckImageFormat(hint, buffer) };
+}
+
+async function duckReadImage(body: ReadableStream<Uint8Array>, onPartial?: (partial: DuckImagePartial) => void | Promise<void>): Promise<DuckImageResult> {
+	const reader = body.getReader();
+	const decoder = new TextDecoder();
+	const deadline = Date.now() + DUCK_IMAGE_MAX_MS;
+	let buffer = "";
+	let rawCapture = "";
+	let assistantText = "";
+	let title = "";
+	let final: DuckImageResult | null = null;
+	let done = false;
+
+	try {
+		while (!done && Date.now() < deadline) {
+			const wait = Math.min(DUCK_IMAGE_IDLE_MS, deadline - Date.now());
+			const chunk = await Promise.race([reader.read(), sleep(wait).then(() => null)]);
+			if (!chunk || chunk.done) break;
+
+			const decoded = decoder.decode(chunk.value, { stream: true });
+			buffer += decoded;
+			if (rawCapture.length < 4000) rawCapture += decoded;
+			for (;;) {
+				const newline = buffer.indexOf("\n");
+				if (newline < 0) break;
+				const line = buffer.slice(0, newline).trim();
+				buffer = buffer.slice(newline + 1);
+				if (!line.startsWith("data:")) continue;
+
+				const payload = line.slice(5).trim();
+				if (!payload) continue;
+				if (payload === "[DONE]") {
+					done = true;
+					break;
+				}
+				if (payload.startsWith("[")) continue;
+
+				let event: any;
+				try {
+					event = JSON.parse(payload);
+				} catch {
+					continue;
+				}
+				if (event?.action === "error") {
+					const type = typeof event.type === "string" ? event.type : DUCK_FAIL;
+					if (type === "ERR_RATE_LIMIT") {
+						duckCooldownUntil = Date.now() + DUCK_COOLDOWN_MS;
+						throw new Error(DUCK_RATE_LIMIT);
+					}
+					throw new Error(type);
+				}
+				if (event?.role === "assistant" && typeof event.message === "string") assistantText += event.message;
+				if (event?.role !== "ui-component" || event.name !== "generate-image" || event.state !== "data" || !event.data || typeof event.data !== "object") continue;
+
+				const data = event.data;
+				if (data.type === "image-title" && typeof data.title === "string") {
+					title = data.title;
+					continue;
+				}
+				if (typeof data.b64Image !== "string" || !data.b64Image) continue;
+				const decodedImage = duckDecodeImage(data.b64Image, data.format);
+				if (!decodedImage) continue;
+				const width = duckImageDims(data.width);
+				const height = duckImageDims(data.height);
+				if (data.status === "error" || (typeof data.error === "string" && data.error !== "")) {
+					throw new Error(typeof data.error === "string" && data.error ? data.error : DUCK_FAIL);
+				}
+				if (data.status === "partial" || data.type === "image-partial") {
+					await onPartial?.({ ...decodedImage, width, height });
+					continue;
+				}
+				final = {
+					...decodedImage,
+					width,
+					height,
+					generationDurationMs: duckImageDims(data.generationDurationMs),
+					imageModelDisplayName: typeof data.imageModelDisplayName === "string" ? data.imageModelDisplayName : undefined,
+					title: title || undefined,
+				};
+			}
+		}
+	} finally {
+		try {
+			await reader.cancel();
+		} catch {}
+	}
+
+	if (!final) {
+		console.error("duckImage empty response", { assistantText: assistantText.slice(0, 300), raw: rawCapture.slice(0, 1000) });
+		throw new Error(assistantText.trim() || DUCK_FAIL);
+	}
+	return final;
+}
+
+async function duckImageOnce(prompt: string, onPartial?: (partial: DuckImagePartial) => void | Promise<void>): Promise<DuckImageResult> {
+	const token = await duckChallenge();
+	const res = await fetch(DUCK_ORIGIN + "/duckchat/v1/chat", {
+		method: "POST",
+		headers: {
+			...duckHeaders(),
+			...duckChatHeaders(),
+			Accept: "text/event-stream",
+			"Content-Type": "application/json",
+			"X-Vqd-Hash-1": token,
+			cookie: await duckSessionCookie(),
+		},
+		body: JSON.stringify({
+			model: DUCK_MODEL,
+			messages: [{ role: "user", content: [{ type: "text", text: prompt }] }],
+			canUseTools: true,
+			canDelegateImageGeneration: true,
+			canUseWebSearch: false,
+			canUseApproxLocation: false,
+			canUploadFiles: false,
+			reasoningEffort: "none",
+			metadata: { toolChoice: { GenerateImage: true } },
+		}),
+	});
+
+	if (res.status === 429) {
+		duckCooldownUntil = Date.now() + DUCK_COOLDOWN_MS;
+		console.error("duckImage chat rate limited");
+		throw new Error(DUCK_RATE_LIMIT);
+	}
+	if (res.status === 418) {
+		const detail = await res.text().catch(() => "");
+		let parsed: any = null;
+		try {
+			parsed = JSON.parse(detail);
+		} catch {}
+		const type = typeof parsed?.type === "string" ? parsed.type : "";
+		const overrideCode = typeof parsed?.overrideCode === "string" ? parsed.overrideCode : "";
+		const hasNext = !!res.headers.get("x-vqd-hash-1");
+		console.error("duckImage challenge rejected", { status: res.status, type: type || "ERR_CHALLENGE", overrideCode, hasNext });
+		duckNext = null;
+		duckCookie = "";
+		duckCookieExpire = 0;
+		DUCK_STACK = "";
+		DUCK_FE_VERSION = "";
+		duckStackExpire = 0;
+		throw new Error("ERR_CHALLENGE");
+	}
+	if (res.status !== 200 || !res.body) {
+		const detail = await res.text().catch(() => "");
+		console.error("duckImage request failed", res.status, detail.slice(0, 500));
+		throw new Error(DUCK_FAIL);
+	}
+
+	const next = res.headers.get("x-vqd-hash-1");
+	if (next) duckNext = next;
+
+	return await duckReadImage(res.body, onPartial);
+}
+
+export async function duckImage(prompt: string, onPartial?: (partial: DuckImagePartial) => void | Promise<void>): Promise<DuckImageResult | { error: string }> {
+	if (Date.now() < duckCooldownUntil) return { error: DUCK_RATE_LIMIT };
+	const backoff = [2000, 4000, 6000];
+	let last: unknown;
+
+	for (let attempt = 0; attempt < 4; attempt++) {
+		try {
+			return await duckEnqueue(() => duckImageOnce(prompt, onPartial));
+		} catch (error) {
+			last = error;
+			const message = error instanceof Error ? error.message : DUCK_FAIL;
+			if (message === DUCK_RATE_LIMIT || (message.startsWith("ERR_") && message !== "ERR_CHALLENGE")) break;
+			if (attempt < backoff.length) await sleep(backoff[attempt]);
+		}
+	}
+	const message = last instanceof Error ? last.message : DUCK_FAIL;
+	return { error: message === "ERR_CHALLENGE" ? "Duck.ai challenge could not be solved" : message };
+}
+
 export type DeeprelayResult = {
 	_message: string;
 	model: string;
@@ -20927,7 +21469,10 @@ async function deepseekOnce(model: string, messages: { role: string; content: st
 	try {
 		res = await fetch(DEEPRELAY_URL, {
 			method: "POST",
-			headers: { Authorization: "Bearer " + key, "Content-Type": "application/json" },
+			headers: {
+				Authorization: "Bearer " + key,
+				"Content-Type": "application/json",
+			},
 			body: JSON.stringify(body),
 		});
 	} catch (e: any) {
@@ -20986,7 +21531,9 @@ async function deeprelayChatWithModels(primaryModel: string, aliasModel: string,
 			reasoning: out.reasoning,
 		};
 	} catch (error) {
-		return { error: error instanceof Error ? error.message : "DeepRelay request failed" };
+		return {
+			error: error instanceof Error ? error.message : "DeepRelay request failed",
+		};
 	}
 }
 export async function deepseekChat(prompt: string, conversationId: string, turns: ChatTurn[], reasoning?: string): Promise<DeeprelayResult | { error: string }> {
@@ -21291,7 +21838,9 @@ export const redditAsk = async (prompt: string): Promise<any> => {
 
 		return { error: lastError };
 	} catch (error) {
-		return { error: error instanceof Error ? error.message : "Reddit answers failed" };
+		return {
+			error: error instanceof Error ? error.message : "Reddit answers failed",
+		};
 	}
 };
 
@@ -21411,8 +21960,14 @@ export async function webLookup(raw: string): Promise<WebLookupResult | { error:
 		if (!response.ok) return { error: "Google returned " + response.status };
 
 		const html = await response.text();
-		return webLookupParse(html, target, raw.trim()) || { error: "No information found" };
+		return (
+			webLookupParse(html, target, raw.trim()) || {
+				error: "No information found",
+			}
+		);
 	} catch (error) {
-		return { error: error instanceof Error ? error.message : "Web lookup failed" };
+		return {
+			error: error instanceof Error ? error.message : "Web lookup failed",
+		};
 	}
 }

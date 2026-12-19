@@ -45,7 +45,17 @@ export function verifyChallengeHash(solution: string | undefined | null, challen
 	return crypto.timingSafeEqual(Buffer.from(expectedHash), Buffer.from(normalizedHash));
 }
 
-// X-Mc-Token is base64url (no padding, 22 chars) of last 16 gzip bytes (RFC 1952) of x-challenge-codes; stateless recompute.
+// X-Mc-Token is base64url (no padding, 22 chars) of last 16 gzip bytes (RFC 1952) of x-challenge-codes.
+// Compressed bytes differ across gzip implementations (e.g. browser zlib vs Bun 1.5's Rust encoder),
+// so verify the deterministic 8-byte gzip trailer (CRC32 + ISIZE) instead of recompressing.
+function gzipTrailerForCodes(codes: string): Buffer {
+	const bytes = Buffer.from(codes, "utf8");
+	const trailer = Buffer.allocUnsafe(8);
+	trailer.writeUInt32LE(Bun.hash.crc32(bytes) >>> 0, 0);
+	trailer.writeUInt32LE(bytes.length >>> 0, 4);
+	return trailer;
+}
+
 export function mcTokenForCodes(codes: string | undefined | null): string | null {
 	if (!codes) return null;
 	try {
@@ -59,12 +69,17 @@ export function mcTokenForCodes(codes: string | undefined | null): string | null
 
 export function verifyMcToken(codes: string | undefined | null, mcToken: string | undefined | null): boolean {
 	if (!codes || !mcToken) return false;
-	const expected = mcTokenForCodes(codes);
-	if (!expected) return false;
 	// NOTE: base64url is case-sensitive — never lowercase the candidate.
 	const got = mcToken.trim();
 	if (!/^[A-Za-z0-9_-]{22}$/.test(got)) return false;
-	return crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(got));
+	let decoded: Buffer;
+	try {
+		decoded = Buffer.from(got, "base64url");
+	} catch {
+		return false;
+	}
+	if (decoded.length !== 16) return false;
+	return crypto.timingSafeEqual(decoded.subarray(8), gzipTrailerForCodes(codes));
 }
 
 function encryptPayload(data: object, key: string): string {

@@ -69,7 +69,10 @@ app.get("/messageStatus", async (c) => {
 						type: 9,
 						components: [
 							{ type: 10, content: "# Now Playing\n[{title}]({url})" },
-							{ type: 10, content: "Requested by <@{requestedBy}> \u2022 {duration} \u2022 {source}" },
+							{
+								type: 10,
+								content: "Requested by <@{requestedBy}> \u2022 {duration} \u2022 {source}",
+							},
 						],
 						accessory: {
 							type: 11,
@@ -77,7 +80,10 @@ app.get("/messageStatus", async (c) => {
 						},
 					},
 					{ type: 14, divider: true },
-					{ type: 10, content: "Loop: {loop} \u2022 Volume: {volume}% \u2022 Queue: {queueSize}" },
+					{
+						type: 10,
+						content: "Loop: {loop} \u2022 Volume: {volume}% \u2022 Queue: {queueSize}",
+					},
 				],
 			});
 

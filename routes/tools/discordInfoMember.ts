@@ -38,12 +38,12 @@ app.get("/discord/infoMember/presence", async (c) => {
 	const queryUserId = c.req.query("userId");
 	const userId = queryUserId && Number.isInteger(parseInt(queryUserId)) ? queryUserId : null;
 
-	const queryGuildId = c.req.query("guildID") ?? c.req.query("guildId");
+	const queryGuildId = c.req.query("guildId");
 	const guildId = queryGuildId && Number.isInteger(parseInt(queryGuildId)) ? queryGuildId : null;
 
 	if (!token) return c.json({ error: "Missing valid parameter: token" }, 202);
 	if (!userId) return c.json({ error: "Missing valid parameter: userId" }, 202);
-	if (!guildId) return c.json({ error: "Missing valid parameter: guildID" }, 202);
+	if (!guildId) return c.json({ error: "Missing valid parameter: guildId" }, 202);
 
 	c.header("X-Route", "gateway.discord.gg");
 	return await dispatch(c, () => DiscordInfoMemberPresence(token!, userId!, guildId));

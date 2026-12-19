@@ -1,5 +1,6 @@
 import { fileURLToPath } from "url";
 import { Hono, Context, Next } from "hono";
+import { HonoRequest } from "hono/request";
 import { cors } from "hono/cors";
 import { stream } from "hono/streaming";
 import { getCookie } from "hono/cookie";
@@ -16,6 +17,35 @@ import { commonHeaders } from "./functions/types/headers.js";
 import { BACK_CHALLENGE_COOKIE, getBackChallengeValue, cookieChallengeIsValid } from "./functions/backChallenge.js";
 import { VS_COOKIE, VS_COOKIE_MAX_AGE, signVsCookie } from "./functions/vsChallenge.js";
 import { ipToNumber } from "./functions/musicChallenges.js";
+
+const originalHonoQuery = HonoRequest.prototype.query as (...args: any[]) => any;
+HonoRequest.prototype.query = function (this: HonoRequest, key?: string) {
+	if (key === undefined) return originalHonoQuery.call(this);
+	const exact = originalHonoQuery.call(this, key);
+	if (exact !== undefined) return exact;
+	const lower = key.toLowerCase();
+	try {
+		for (const [name, value] of new URL(this.url, "http://localhost").searchParams) {
+			if (name.toLowerCase() === lower) return value;
+		}
+	} catch {}
+	return undefined;
+} as typeof HonoRequest.prototype.query;
+
+const originalHonoQueries = HonoRequest.prototype.queries as (...args: any[]) => any;
+HonoRequest.prototype.queries = function (this: HonoRequest, key?: string) {
+	if (key === undefined) return originalHonoQueries.call(this);
+	const exact = originalHonoQueries.call(this, key);
+	if (exact !== undefined) return exact;
+	const lower = key.toLowerCase();
+	const values: string[] = [];
+	try {
+		for (const [name, value] of new URL(this.url, "http://localhost").searchParams) {
+			if (name.toLowerCase() === lower) values.push(value);
+		}
+	} catch {}
+	return values.length > 0 ? values : undefined;
+} as typeof HonoRequest.prototype.queries;
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -181,7 +211,7 @@ const API_ROUTES = {
 		member: [
 			["/tools/discord/modifyMemberServer?token=&guildId=&effectStyle=&fontStyle=&colorsStyle=&nickname=&avatar=&banner=&bio=&reason=&reset=", "string", "number", "enum:none,solid,gradient,neon,toon,pop,prism,gummy,glow", "enum:default,bangers,bio_rhyme,cherry_bomb,chicle,compagnon,museo_moderno,neo_castel,pixelify,ribes,sinistre,zilla_slab", "json", "string", "url", "url", "string", "string", "boolean"],
 			["/tools/discord/infoMember?token=&userId=&guildId=", "string", "number", "number"],
-			["/tools/discord/infoMember/presence?token=&userId=&guildID=", "string", "number", "number"],
+			["/tools/discord/infoMember/presence?token=&userId=&guildId=", "string", "number", "number"],
 			["/tools/discord/listMember?token=&guildId=&limit=&type=&permission=", "string", "number", "number", "enum_multi:user,bot,all,oldest,newest,no_role,has_role,banned", "string"],
 			["/tools/discord/listMember/role?token=&guildId=&roleId=&type=&permission=", "string", "number", "number", "enum_multi:user,bot,all,oldest,newest,oldest_position,newest_position", "string"],
 			["/tools/discord/listMember/tags?token=&guildId=&type=&limit=&self=", "string", "number", "enum_multi:all,oldest,newest,oldest_guild,newest_guild", "number", "boolean"],

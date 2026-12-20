@@ -1,9 +1,22 @@
 import { Hono } from "hono";
+import type { Context } from "hono";
 const app = new Hono();
 
 import { dispatch } from "../../functions/httpRequest.js";
 import { loadChatConversation } from "../../functions/cfPlayground.js";
 import { duckChat } from "../../functions/request.js";
+import { getIpHash, mimeExtension, storeProxyImage } from "../../functions/imageProxy.js";
+
+function proxyImageUrl(c: Context, buffer: Buffer, mime: string): string {
+	const id = storeProxyImage(buffer, mime, c.req.path);
+	const ip = c.req.header("cf-connecting-ip") || c.req.header("x-real-ip") || c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || "";
+	const ipHash = getIpHash(ip);
+	const fwdProto = (c.req.header("x-forwarded-proto") || "").split(",")[0].trim();
+	const url = new URL(c.req.url);
+	const proto = fwdProto || url.protocol.replace(":", "");
+	const host = c.req.header("host") || url.host;
+	return `${proto}://${host}/a/g/${ipHash}/img/${id}.${mimeExtension(mime)}`;
+}
 
 const DUCK_ENDPOINTS: Record<string, { model: string; reasoning: string[] }> = {
 	"/chat/gpt/luna": { model: "gpt-6-luna", reasoning: ["none", "low"] },
@@ -42,7 +55,7 @@ for (const [path, spec] of Object.entries(DUCK_ENDPOINTS)) {
 		}
 
 		c.header("X-Route", "duck.ai");
-		return await dispatch(c, () => duckChat(spec.model, prompt, loaded.conversation.id, loaded.conversation.turns, reasoning || "none"));
+		return await dispatch(c, () => duckChat(spec.model, prompt, loaded.conversation.id, loaded.conversation.turns, reasoning || "none", (image) => proxyImageUrl(c, image.buffer, image.mime)));
 	});
 }
 

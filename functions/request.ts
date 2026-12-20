@@ -511,16 +511,99 @@ async function fetchYoutubeWithRetry<T>(request: () => Promise<Response>, parse:
 	return { ok: false };
 }
 
+const mixPanelOwners = (panel: any): any => {
+	const runs = panel?.longBylineText?.runs || [];
+
+	// Multiple owners arrive as one run whose endpoint opens a
+	// "Collaborators" dialog listing each owner.
+	const dialogItems = runs[0]?.navigationEndpoint?.showDialogCommand?.panelLoadingStrategy?.inlineContent?.dialogViewModel?.customContent?.listViewModel?.listItems;
+	if (Array.isArray(dialogItems) && dialogItems.length > 0) {
+		const owners = dialogItems
+			.map((item: any) => {
+				const livm = item?.listItemViewModel;
+				const name = livm?.title?.content;
+				const path = livm?.rendererContext?.commandContext?.onTap?.innertubeCommand?.commandMetadata?.webCommandMetadata?.url || livm?.leadingAccessory?.avatarViewModel?.endpoint?.innertubeCommand?.commandMetadata?.webCommandMetadata?.url || livm?.title?.commandRuns?.[0]?.onTap?.innertubeCommand?.commandMetadata?.webCommandMetadata?.url || null;
+				return { name, url: path ? (path.startsWith("http") ? path : "https://www.youtube.com" + path) : null };
+			})
+			.filter((o: any) => o.name);
+		if (owners.length > 0) return owners;
+	}
+
+	const owners: Array<{ name: string; url: string | null }> = [];
+	for (const run of runs) {
+		const text = run?.text?.trim();
+		if (!text) continue;
+		const urlPath = run.navigationEndpoint?.commandMetadata?.webCommandMetadata?.url;
+		const browseId = run.navigationEndpoint?.browseEndpoint?.browseId;
+		const url = urlPath ? "https://www.youtube.com" + urlPath : browseId ? "https://www.youtube.com/channel/" + browseId : null;
+		if (!url) {
+			if (/^(&|,|and)$/i.test(text)) continue;
+			for (const name of text
+				.split(/,\s*|\s+&\s+|\s+and\s+/)
+				.map((s: string) => s.trim())
+				.filter(Boolean))
+				owners.push({ name, url: null });
+			continue;
+		}
+		owners.push({ name: text, url });
+	}
+	return owners;
+};
+
+const mixAltOwners = (lvm: any): any => {
+	const lockup = lvm?.metadata?.lockupMetadataViewModel;
+	const parts = lockup?.metadata?.contentMetadataViewModel?.metadataRows?.[0]?.metadataParts || [];
+	const dav = lockup?.image?.decoratedAvatarViewModel;
+	const avatar = dav?.avatar?.avatarViewModel?.image?.sources?.[0]?.url?.replace(/=s\d+.*/, "=s0");
+
+	const owners: Array<{ name: string; avatar?: string }> = [];
+	for (const part of parts) {
+		const rawText = part?.text?.content?.trim();
+		if (!rawText || /^(&|,|and)$/i.test(rawText)) continue;
+		const text = rawText.replace(/^(and|&)\s+/i, "");
+		const names = text
+			.split(/,\s*|\s+&\s+|\s+and\s+/)
+			.map((s: string) => s.trim().replace(/^(and|&)\s+/i, ""))
+			.filter((n: string) => n && !/^\d+\s+more$/i.test(n));
+		for (const name of names) owners.push({ name });
+	}
+	if (owners.length === 1) owners[0].avatar = avatar;
+	return owners;
+};
+
 const fetchYoutubeMixInitialData = async (videoId: string, playlistId: string): Promise<any | null> => {
 	if (!videoId || !playlistId) return null;
 
+	// InnerTube `next` (WEB client) returns the same twoColumnWatchNextResults
+	// shape as the watch-page ytInitialData, as JSON — far cheaper than scraping
+	// a watch-page HTML document per track (those throttled to 30s+ each when
+	// fanned out over a full search result set).
+	let nextBlocked = false;
 	for (let attempt = 0; attempt < 2; attempt++) {
 		try {
-			const response = await fetch(`https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}&list=${encodeURIComponent(playlistId)}`, {
+			const [poToken] = await Promise.all([ensurePoToken(), getYoutubeVisitorKey()]);
+			const response = await fetch("https://www.youtube.com/youtubei/v1/next?prettyPrint=false&fields=contents.twoColumnWatchNextResults.playlist.playlist(title,playlistShareUrl,contents(playlistPanelVideoRenderer(videoId,title(simpleText),lengthText(simpleText),longBylineText(runs(text,navigationEndpoint)),navigationEndpoint))),contents.twoColumnWatchNextResults.secondaryResults.secondaryResults.results(lockupViewModel(contentId,rendererContext,metadata))", {
 				headers: {
 					...commonHeaders,
+					"Content-Type": "application/json",
 					...(keyYoutubeVisitor?.cookie ? { Cookie: keyYoutubeVisitor.cookie } : {}),
 				},
+				body: JSON.stringify({
+					videoId,
+					playlistId,
+					context: {
+						client: {
+							clientName: "WEB",
+							clientVersion: keyYoutubeVisitor?.client_version || "2.20261230",
+							hl: "en",
+							gl: "US",
+							...(poToken?.visitor_data ? { visitorData: poToken.visitor_data } : {}),
+						},
+					},
+					...(poToken?.po_token ? { serviceIntegrityDimensions: { poToken: poToken.po_token } } : {}),
+				}),
+				method: "POST",
+				signal: AbortSignal.timeout(15_000),
 			});
 
 			if (response.status === 403 || response.status === 429) {
@@ -529,19 +612,46 @@ const fetchYoutubeMixInitialData = async (videoId: string, playlistId: string): 
 					await sleepYoutubeRetry(YOUTUBE_JSON_RETRY_DELAY_MS);
 					continue;
 				}
-				return null;
+				nextBlocked = true;
+				break;
 			}
 			if (response.status !== 200) return null;
 
-			const data = parseYtInitial(await response.text());
-			if (data && typeof data === "object") return data;
-			return null;
+			const data = JSON.parse(await response.text());
+			if (!data || typeof data !== "object" || !data?.contents?.twoColumnWatchNextResults) return null;
+
+			// Normalize the `next` secondary shape (flat lockup items) to the
+			// watch-page shape (results[0].itemSectionRenderer.contents) both
+			// mix mappers already consume.
+			const secondary = data.contents.twoColumnWatchNextResults?.secondaryResults?.secondaryResults;
+			if (Array.isArray(secondary?.results) && secondary.results.length > 0 && !secondary.results[0]?.itemSectionRenderer) {
+				secondary.results = [{ itemSectionRenderer: { contents: secondary.results } }];
+			}
+			return data;
 		} catch {
 			return null;
 		}
 	}
 
-	return null;
+	// Fallback: scrape the watch page (previous transport) when `next`
+	// exhausts its retries on 403/429.
+	if (!nextBlocked) return null;
+	try {
+		await getYoutubeVisitorKey();
+		const response = await fetch(`https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}&list=${encodeURIComponent(playlistId)}`, {
+			headers: {
+				...commonHeaders,
+				...(keyYoutubeVisitor?.cookie ? { Cookie: keyYoutubeVisitor.cookie } : {}),
+			},
+			signal: AbortSignal.timeout(60_000),
+		});
+		if (response.status !== 200) return null;
+		const data = parseYtInitial(await response.text());
+		if (data && typeof data === "object") return data;
+		return null;
+	} catch {
+		return null;
+	}
 };
 
 const responseText = async (response: any): Promise<string> => {
@@ -1252,10 +1362,7 @@ export const YTVideo = async function YTVideo(que: string, deepSearch: boolean =
 											title: c.playlistPanelVideoRenderer?.title?.simpleText,
 											duration: c.playlistPanelVideoRenderer?.lengthText?.simpleText,
 											thumbnail: "https://i.ytimg.com/vi/" + c.playlistPanelVideoRenderer?.videoId + "/hq720.jpg",
-											owner: {
-												name: c.playlistPanelVideoRenderer?.longBylineText?.runs?.[0]?.text,
-												url: "https://www.youtube.com" + c.playlistPanelVideoRenderer?.longBylineText?.runs?.[0]?.navigationEndpoint?.commandMetadata?.webCommandMetadata?.url,
-											},
+											owners: mixPanelOwners(c.playlistPanelVideoRenderer),
 										})) || [],
 									altData:
 										kkmvytfd
@@ -1270,11 +1377,7 @@ export const YTVideo = async function YTVideo(que: string, deepSearch: boolean =
 													altUrl: "https://www.youtube.com" + nUrl,
 													title: lvm?.metadata?.lockupMetadataViewModel?.title?.content,
 													thumbnail: "https://i.ytimg.com/vi/" + rId + "/hq720.jpg",
-													owner: {
-														name: lvm?.metadata?.lockupMetadataViewModel?.metadata?.contentMetadataViewModel?.metadataRows?.[0]?.metadataParts?.[0]?.text?.content,
-														url: lvm?.metadata?.lockupMetadataViewModel?.image?.decoratedAvatarViewModel?.rendererContext?.commandContext?.onTap?.innertubeCommand?.commandMetadata?.webCommandMetadata?.url ? "https://www.youtube.com" + lvm?.metadata?.lockupMetadataViewModel?.image?.decoratedAvatarViewModel?.rendererContext?.commandContext?.onTap?.innertubeCommand?.commandMetadata?.webCommandMetadata?.url : null,
-														avatar: lvm?.metadata?.lockupMetadataViewModel?.image?.decoratedAvatarViewModel?.avatar?.avatarViewModel?.image?.sources?.[0]?.url?.replace(/=s\d+.*/, "=s0"),
-													},
+													owners: mixAltOwners(lvm),
 												};
 											}) || [],
 								};
@@ -1518,10 +1621,7 @@ export const YTMusic = async function YTMusic(que: string, deepSearch: boolean =
 											title: c.playlistPanelVideoRenderer?.title?.simpleText,
 											duration: c.playlistPanelVideoRenderer?.lengthText?.simpleText,
 											thumbnail: "https://i.ytimg.com/vi/" + c.playlistPanelVideoRenderer?.videoId + "/hq720.jpg",
-											owner: {
-												name: c.playlistPanelVideoRenderer?.longBylineText?.runs?.[0]?.text,
-												url: "https://www.youtube.com" + c.playlistPanelVideoRenderer?.longBylineText?.runs?.[0]?.navigationEndpoint?.commandMetadata?.webCommandMetadata?.url,
-											},
+											owners: mixPanelOwners(c.playlistPanelVideoRenderer),
 										})) || [],
 									altData:
 										kkmvytfd
@@ -1536,11 +1636,7 @@ export const YTMusic = async function YTMusic(que: string, deepSearch: boolean =
 													altUrl: "https://www.youtube.com" + nUrl,
 													title: lvm?.metadata?.lockupMetadataViewModel?.title?.content,
 													thumbnail: "https://i.ytimg.com/vi/" + rId + "/hq720.jpg",
-													owner: {
-														name: lvm?.metadata?.lockupMetadataViewModel?.metadata?.contentMetadataViewModel?.metadataRows?.[0]?.metadataParts?.[0]?.text?.content,
-														url: lvm?.metadata?.lockupMetadataViewModel?.image?.decoratedAvatarViewModel?.rendererContext?.commandContext?.onTap?.innertubeCommand?.commandMetadata?.webCommandMetadata?.url ? "https://www.youtube.com" + lvm?.metadata?.lockupMetadataViewModel?.image?.decoratedAvatarViewModel?.rendererContext?.commandContext?.onTap?.innertubeCommand?.commandMetadata?.webCommandMetadata?.url : null,
-														avatar: lvm?.metadata?.lockupMetadataViewModel?.image?.decoratedAvatarViewModel?.avatar?.avatarViewModel?.image?.sources?.[0]?.url?.replace(/=s\d+.*/, "=s0"),
-													},
+													owners: mixAltOwners(lvm),
 												};
 											}) || [],
 								};
@@ -21068,6 +21164,7 @@ export type DuckResult = {
 	conversation: string;
 	response: string;
 	reasoning: string;
+	data: { webSearch: any[] };
 };
 
 function sleep(ms: number): Promise<void> {
@@ -21211,16 +21308,24 @@ async function duckChallenge(): Promise<string> {
 }
 
 function duckMessages(turns: ChatTurn[], prompt: string) {
-	return [...turns.map((turn) => (turn.role === "user" ? { role: "user", content: [{ type: "text", text: turn.content }] } : { role: "assistant", content: turn.content })), { role: "user", content: [{ type: "text", text: prompt }] }];
+	return [...turns.map((turn) => (turn.role === "user" ? { role: "user", content: [{ type: "text", text: turn.content }] } : turn.content ? { role: "assistant", content: "", parts: [{ type: "text", text: turn.content }] } : { role: "assistant", content: "" })), { role: "user", content: [{ type: "text", text: prompt }] }];
 }
 
-async function duckRead(body: ReadableStream<Uint8Array>): Promise<{ response: string; reasoning: string }> {
+async function duckRead(body: ReadableStream<Uint8Array>): Promise<{ response: string; reasoning: string; continuation: any; reasoningParts: any[]; images: { partial: DuckImagePartial[]; final: DuckImageResult | null }; imageGenPrompt: string; webSearch: any[] }> {
 	const reader = body.getReader();
 	const decoder = new TextDecoder();
 	const deadline = Date.now() + DUCK_MAX_MS;
 	let buffer = "";
 	let output = "";
 	let reasoning = "";
+	let reasoningParts: any[] = [];
+	let continuation: any = null;
+	const imagePartials: DuckImagePartial[] = [];
+	let imageFinal: DuckImageResult | null = null;
+	let imageTitle = "";
+	let imageGenPrompt = "";
+	const webSearch: any[] = [];
+	const seenWebSearchUrls = new Set<string>();
 	let rawCapture = "";
 	let done = false;
 
@@ -21263,13 +21368,77 @@ async function duckRead(body: ReadableStream<Uint8Array>): Promise<{ response: s
 					throw new Error(type);
 				}
 				if (event?.role === "reasoning") {
-					if ((event.state === "part-start" || event.state === "text-delta") && typeof event.text === "string") reasoning += event.text;
-					else if (event.state === "done" && !reasoning) {
-						if (Array.isArray(event.summaryText)) reasoning = event.summaryText.filter((part: unknown) => typeof part === "string").join("");
-						else if (typeof event.summaryText === "string") reasoning = event.summaryText;
+					if ((event.state === "part-start" || event.state === "text-delta") && typeof event.text === "string") {
+						reasoning += event.text;
+						const progress = reasoningParts.find((p: any) => p.type === "reasoning-progress" && p.id === event.id && p.partIndex === event.partIndex);
+						if (progress) progress.text += event.text;
+						else reasoningParts.push({ type: "reasoning-progress", id: event.id, partIndex: event.partIndex, text: event.text, complete: false });
+					} else if (event.state === "text-done" || event.state === "part-end") {
+						const progress = reasoningParts.find((p: any) => p.type === "reasoning-progress" && p.id === event.id && p.partIndex === event.partIndex);
+						if (progress) progress.complete = true;
+					} else if (event.state === "done") {
+						reasoningParts = reasoningParts.filter((p: any) => !(p.type === "reasoning-progress" && p.id === event.id));
+						reasoningParts.push({
+							type: "reasoning",
+							id: event.id,
+							state: "done",
+							summaryText: event.summaryText,
+							encryptedText: event.encryptedText,
+							sourceUpstreamId: event.sourceUpstreamId,
+							sourceModelId: event.sourceModelId,
+							redacted: event.redacted,
+						});
+						if (!reasoning) {
+							if (Array.isArray(event.summaryText)) reasoning = event.summaryText.filter((part: unknown) => typeof part === "string").join("");
+							else if (typeof event.summaryText === "string") reasoning = event.summaryText;
+						}
 					}
 				}
 				if (event?.role === "assistant" && typeof event.message === "string") output += event.message;
+				if (event?.role === "tool-invocation" && event.toolName === "GenerateImage" && typeof event.toolArguments === "string") {
+					try {
+						const args = JSON.parse(event.toolArguments);
+						if (typeof args?.imageGenPrompt === "string" && args.imageGenPrompt) imageGenPrompt = args.imageGenPrompt;
+					} catch {}
+				}
+				if (event?.role === "tool-invocation" && event.state === "result" && event.data && typeof event.data === "object") {
+					const items = [...(Array.isArray(event.data.citations) ? event.data.citations : []), ...(Array.isArray(event.data.webSearch) ? event.data.webSearch : [])];
+					for (const item of items) {
+						const url = typeof item?.url === "string" ? item.url : null;
+						if (url) {
+							if (seenWebSearchUrls.has(url)) continue;
+							seenWebSearchUrls.add(url);
+						}
+						webSearch.push(item);
+					}
+				}
+				if (event?.role === "ui-component" && event.name === "generate-image" && event.state === "data" && event.data && typeof event.data === "object") {
+					const data = event.data;
+					if (data.type === "image-title" && typeof data.title === "string") {
+						imageTitle = data.title;
+					} else if (typeof data.b64Image === "string" && data.b64Image) {
+						const decodedImage = duckDecodeImage(data.b64Image, data.format);
+						if (decodedImage) {
+							const width = duckImageDims(data.width);
+							const height = duckImageDims(data.height);
+							if (data.status === "partial" || data.type === "image-partial") {
+								imagePartials.push({ ...decodedImage, width, height });
+							} else if (data.status !== "error") {
+								imageFinal = {
+									...decodedImage,
+									width,
+									height,
+									generationDurationMs: duckImageDims(data.generationDurationMs),
+									imageModelDisplayName: typeof data.imageModelDisplayName === "string" ? data.imageModelDisplayName : undefined,
+									title: imageTitle || undefined,
+								};
+							}
+						}
+					}
+				}
+				if (event?.role === "continuation" && typeof event.token === "string") {
+					continuation = { token: event.token, pendingActions: Array.isArray(event.pendingActions) ? event.pendingActions : [], replayPolicy: event.replayPolicy };
+				}
 			}
 		}
 	} finally {
@@ -21281,10 +21450,19 @@ async function duckRead(body: ReadableStream<Uint8Array>): Promise<{ response: s
 	if (!output && rawCapture) {
 		console.error("duckChat sse empty", rawCapture.slice(0, 2000));
 	}
-	return { response: output, reasoning };
+	return { response: output, reasoning, continuation, reasoningParts, images: { partial: imagePartials, final: imageFinal }, imageGenPrompt, webSearch };
 }
 
-async function duckOnce(model: string, prompt: string, turns: ChatTurn[], reasoningEffort: string): Promise<{ response: string; reasoning: string }> {
+async function duckOnce(model: string, prompt: string, turns: ChatTurn[], reasoningEffort: string): Promise<{ response: string; reasoning: string; image: DuckImageResult | null; partialImages: DuckImagePartial[]; imageGenPrompt: string; webSearch: any[] }> {
+	const payloadObj = {
+		model,
+		messages: duckMessages(turns, prompt),
+		canUseTools: false,
+		reasoningEffort: reasoningEffort || "none",
+	};
+	const payload = JSON.stringify(payloadObj);
+	const responseId = crypto.randomUUID();
+	const journeyId = crypto.randomBytes(16).toString("hex");
 	const token = await duckChallenge();
 	const res = await fetch(DUCK_ORIGIN + "/duckchat/v1/chat", {
 		method: "POST",
@@ -21294,14 +21472,11 @@ async function duckOnce(model: string, prompt: string, turns: ChatTurn[], reason
 			Accept: "text/event-stream",
 			"Content-Type": "application/json",
 			"X-Vqd-Hash-1": token,
+			"x-duckai-response-id": responseId,
+			"x-duckai-journey-id": journeyId,
 			cookie: await duckSessionCookie(),
 		},
-		body: JSON.stringify({
-			model,
-			messages: duckMessages(turns, prompt),
-			canUseTools: false,
-			reasoningEffort: reasoningEffort || "none",
-		}),
+		body: payload,
 	});
 
 	if (res.status === 429) {
@@ -21341,18 +21516,103 @@ async function duckOnce(model: string, prompt: string, turns: ChatTurn[], reason
 	const next = res.headers.get("x-vqd-hash-1");
 	if (next) duckNext = next;
 
-	const { response, reasoning } = await duckRead(res.body);
-	if (!response) {
+	let { response, reasoning, continuation, reasoningParts, images, imageGenPrompt, webSearch } = await duckRead(res.body);
+	const seenWebSearchUrls = new Set<string>(webSearch.map((item: any) => item?.url).filter(Boolean));
+	let imageFinal: DuckImageResult | null = images.final;
+	const imagePartials: DuckImagePartial[] = [...images.partial];
+
+	// A stream can end with a continuation token carrying pending tool
+	// approvals (e.g. GenerateImage, LocationPrompt) — with or without
+	// assistant text so far. Resubmit the same context with consent
+	// decisions to resume generation instead of discarding the stream.
+	for (let round = 0; continuation?.token && (continuation.pendingActions?.length || 0) > 0 && round < 6; round++) {
+		const responses = (continuation.pendingActions || []).map((action: any) => {
+			if (action?.kind === "approval") {
+				return {
+					kind: "approval",
+					approvalId: action.approvalId,
+					approved: action.purpose === "web-search" || action.purpose === "image-generation",
+				};
+			}
+			if (action?.kind === "client-output") {
+				return { kind: "client-output", toolCallId: action.toolCallId, output: null };
+			}
+			return action;
+		});
+		const contToken = await duckChallenge();
+		const contRes = await fetch(DUCK_ORIGIN + "/duckchat/v1/chat", {
+			method: "POST",
+			headers: {
+				...duckHeaders(),
+				...duckChatHeaders(),
+				Accept: "text/event-stream",
+				"Content-Type": "application/json",
+				"X-Vqd-Hash-1": contToken,
+				"x-duckai-response-id": responseId,
+				"x-duckai-journey-id": journeyId,
+				cookie: await duckSessionCookie(),
+			},
+			body: JSON.stringify({
+				...payloadObj,
+				canUseTools: true,
+				canUseApproxLocation: false,
+				canDelegateImageGeneration: (continuation.pendingActions || []).some((a: any) => a.purpose === "image-generation") ? true : null,
+				replySuggestionsVersion: 1,
+				canShowGreeting: true,
+				continuation: { token: continuation.token, responseId, responses },
+				currentAssistant: { role: "assistant", content: "", parts: [...reasoningParts, ...(response ? [{ type: "text", text: response }] : [])] },
+			}),
+		});
+		if (contRes.status === 429) {
+			duckCooldownUntil = Date.now() + DUCK_COOLDOWN_MS;
+			console.error("duckChat continuation rate limited");
+			throw new Error(DUCK_RATE_LIMIT);
+		}
+		if (contRes.status === 418) {
+			await contRes.text().catch(() => "");
+			console.error("duckChat continuation challenge rejected; clearing challenge cache and retrying continuation");
+			duckNext = null;
+			duckCookie = "";
+			duckCookieExpire = 0;
+			DUCK_STACK = "";
+			DUCK_FE_VERSION = "";
+			duckStackExpire = 0;
+			continue;
+		}
+		if (contRes.status !== 200 || !contRes.body) {
+			const detail = await contRes.text().catch(() => "");
+			console.error("duckChat continuation failed", contRes.status, detail.slice(0, 500));
+			throw new Error(DUCK_FAIL);
+		}
+		const contNext = contRes.headers.get("x-vqd-hash-1");
+		if (contNext) duckNext = contNext;
+		const nextRead = await duckRead(contRes.body);
+		reasoning += nextRead.reasoning;
+		response += nextRead.response;
+		continuation = nextRead.continuation;
+		reasoningParts.push(...nextRead.reasoningParts);
+		if (nextRead.imageGenPrompt) imageGenPrompt = nextRead.imageGenPrompt;
+		for (const item of nextRead.webSearch) {
+			const url = typeof item?.url === "string" ? item.url : null;
+			if (url && seenWebSearchUrls.has(url)) continue;
+			if (url) seenWebSearchUrls.add(url);
+			webSearch.push(item);
+		}
+		imagePartials.push(...nextRead.images.partial);
+		if (nextRead.images.final) imageFinal = nextRead.images.final;
+	}
+
+	if (!response && !imageFinal) {
 		console.error("duckChat empty response", { hasNext: !!next });
 		duckNext = null;
 		duckCookie = "";
 		duckCookieExpire = 0;
 		throw new Error(DUCK_FAIL);
 	}
-	return { response, reasoning };
+	return { response, reasoning, image: imageFinal, partialImages: imagePartials, imageGenPrompt, webSearch };
 }
 
-async function duckWithRetry(model: string, prompt: string, turns: ChatTurn[], reasoningEffort: string): Promise<{ response: string; reasoning: string }> {
+async function duckWithRetry(model: string, prompt: string, turns: ChatTurn[], reasoningEffort: string): Promise<{ response: string; reasoning: string; image: DuckImageResult | null; partialImages: DuckImagePartial[]; imageGenPrompt: string; webSearch: any[] }> {
 	const backoff = [2000, 4000, 6000];
 	let last: unknown;
 	for (let attempt = 0; attempt < 4; attempt++) {
@@ -21369,13 +21629,16 @@ async function duckWithRetry(model: string, prompt: string, turns: ChatTurn[], r
 	throw new Error(message === "ERR_CHALLENGE" ? "Duck.ai challenge could not be solved" : message);
 }
 
-export async function duckChat(model: string, prompt: string, conversationId: string, turns: ChatTurn[], reasoningEffort = "none"): Promise<DuckResult | { error: string }> {
+export async function duckChat(model: string, prompt: string, conversationId: string, turns: ChatTurn[], reasoningEffort = "none", imageUrlFor?: (image: DuckImageResult) => string): Promise<DuckResult | { error: string }> {
 	const { CHAT_WARNING, saveChatConversation } = await import("./cfPlayground.js");
 	if (Date.now() < duckCooldownUntil) return { error: DUCK_RATE_LIMIT };
 
 	try {
-		const { response, reasoning } = await duckWithRetry(model, prompt, turns, reasoningEffort);
-		const completed: ChatTurn[] = [...turns, { role: "user", content: prompt }, { role: "assistant", content: response }];
+		const { response, reasoning, image, imageGenPrompt, webSearch } = await duckWithRetry(model, prompt, turns, reasoningEffort);
+		const imageUrl = image ? (imageUrlFor ? imageUrlFor(image) : `data:${image.mime};base64,${image.buffer.toString("base64")}`) : null;
+		const finalResponse = imageUrl ? [imageUrl, imageGenPrompt].filter(Boolean).join("\n") + (response.trim() ? `\n\n${response}` : "") : response;
+		const savedContent = [imageGenPrompt, response.trim() ? response : ""].filter(Boolean).join("\n\n");
+		const completed: ChatTurn[] = [...turns, { role: "user", content: prompt }, { role: "assistant", content: savedContent }];
 		const saved = saveChatConversation(conversationId, completed);
 		if ("error" in saved) return { error: `Failed to save conversation: ${saved.error}` };
 
@@ -21383,8 +21646,9 @@ export async function duckChat(model: string, prompt: string, conversationId: st
 			_warning: CHAT_WARNING,
 			model,
 			conversation: conversationId,
-			response,
+			response: finalResponse,
 			reasoning,
+			data: { webSearch },
 		};
 	} catch (error) {
 		return { error: error instanceof Error ? error.message : DUCK_FAIL };

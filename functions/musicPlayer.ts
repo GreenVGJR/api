@@ -58,6 +58,44 @@ function patchNodeClose(node: any) {
 
 const transientFetchCodes = new Set(["ECONNRESET", "ETIMEDOUT", "ECONNREFUSED", "EPIPE", "UND_ERR_SOCKET"]);
 
+/** A node is only usable for playback once its WS `ready` op assigned a sessionId (search over REST works earlier). */
+export function isNodeReady(node: any): boolean {
+	return !!node?.connected && !!node?.sessionId && !!node?.info;
+}
+
+export async function waitForNodeSession(node: any, timeoutMs = 10_000): Promise<boolean> {
+	if (!node) return false;
+	const deadline = Date.now() + timeoutMs;
+	while (Date.now() < deadline) {
+		if (isNodeReady(node)) return true;
+		await sleep(100);
+	}
+	return isNodeReady(node);
+}
+
+export function findReadyNodeId(manager: any): string | null {
+	const nodes = [...(manager?.nodeManager?.nodes?.values() || [])];
+	const ready = nodes.find((n: any) => isNodeReady(n));
+	return ready?.id || null;
+}
+
+/** Pick the first node in preferred order that is fully ready (sessionId), connecting if needed. */
+export async function chooseReadyNodeId(manager: any, preferredIds: string[], log?: (msg: string) => Promise<void>): Promise<string | null> {
+	for (const id of preferredIds) {
+		const existingNode = manager.nodeManager.nodes.get(id);
+		if (isNodeReady(existingNode)) return id;
+	}
+	for (const id of preferredIds) {
+		const node = await ensureNodeConnected(manager, id, log);
+		if (node) {
+			await new Promise((r) => setTimeout(r, 50));
+			if (isNodeReady(node)) return id;
+			if (log) await log(`Lavalink node "${id}" dropped immediately — trying next`);
+		}
+	}
+	return null;
+}
+
 function sleep(ms: number) {
 	return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -391,37 +429,13 @@ const nodeConnectLocks = new WeakMap<any, Promise<boolean>>();
 
 function waitForSpecificNodeConnection(manager: LavalinkManager, nodeId: string, timeoutMs: number, connectNode: boolean) {
 	const node = manager.nodeManager.nodes.get(nodeId);
-	if (node?.connected) return Promise.resolve(true);
+	if (isNodeReady(node)) return Promise.resolve(true);
 	if (!node) return Promise.resolve(false);
 
 	const existingLock = nodeConnectLocks.get(node);
 	if (existingLock) return existingLock;
 
-	const promise = new Promise<boolean>((resolve) => {
-		let settled = false;
-
-		const onConnect = (n: any) => {
-			if (n?.id !== nodeId) return;
-			if (settled) return;
-			settled = true;
-			clearTimeout(timeout);
-			try {
-				(manager.nodeManager as any).off("connect", onConnect);
-			} catch {}
-			resolve(true);
-		};
-
-		const timeout = setTimeout(() => {
-			if (settled) return;
-			settled = true;
-			try {
-				(manager.nodeManager as any).off("connect", onConnect);
-			} catch {}
-			resolve(false);
-		}, timeoutMs);
-
-		manager.nodeManager.on("connect", onConnect);
-
+	const promise = (async () => {
 		// Never connect() over a handshaking/open socket: it races and nulls node.socket (TypeError).
 		const sock: any = (node as any).socket;
 		const alreadyHandshaking = !!sock && typeof sock.readyState === "number" && (sock.readyState === 0 || sock.readyState === 1);
@@ -431,7 +445,11 @@ function waitForSpecificNodeConnection(manager: LavalinkManager, nodeId: string,
 				node.connect();
 			} catch {}
 		}
-	}).finally(() => {
+		// WS open ("connected") is not enough: playback requires the session
+		// assigned by the `ready` op, which can lag — or never arrive on a
+		// wedged node. Wait for the session itself.
+		return await waitForNodeSession(node, timeoutMs);
+	})().finally(() => {
 		nodeConnectLocks.delete(node);
 	});
 
@@ -442,7 +460,7 @@ function waitForSpecificNodeConnection(manager: LavalinkManager, nodeId: string,
 /** Register/connect one node by id and wait up to timeoutMs; leaves other nodes untouched. */
 export async function ensureNodeConnected(manager: LavalinkManager, nodeId: string, log?: (msg: string) => Promise<void>, timeoutMs = 8000): Promise<any | null> {
 	let node = manager.nodeManager.nodes.get(nodeId);
-	if (node?.connected) return node;
+	if (isNodeReady(node)) return node;
 
 	if (!node) {
 		const nodeConfig = LAVALINK_NODES.find((n) => n.id === nodeId);
@@ -472,7 +490,9 @@ async function connectLavalinkWithFallback(manager: LavalinkManager, timeoutMs: 
 	const nodeList = nodes.map((n: any) => n.id).join(", ");
 	if (log) await log(`Connecting to Lavalink node(s): ${nodeList}`);
 
-	const perNodeTimeout = Math.max(timeoutMs, 6000);
+	// Allow for at least one LavalinkNode auto-reconnect cycle (retryDelay 5s)
+	// when a node throttles the first WS attempt (e.g. close 4000 "try again").
+	const perNodeTimeout = Math.max(timeoutMs, 10_000);
 	const overallTimeout = Math.min(perNodeTimeout * nodes.length, 15_000);
 
 	createLavalinkNodes(manager, nodes);
@@ -504,9 +524,10 @@ async function connectLavalinkWithFallback(manager: LavalinkManager, timeoutMs: 
 		const node = manager.nodeManager.nodes.get(id);
 		if (node?.connected) {
 			void (async () => {
-				await new Promise((resolve) => setTimeout(resolve, 50));
-				const stable = manager.nodeManager.nodes.get(id);
-				if (stable?.connected) succeed(id);
+				// WS-open precedes the ready op (sessionId) and the /info fetch;
+				// wait for the session itself instead of a fixed 50ms stability window.
+				const ready = await waitForNodeSession(manager.nodeManager.nodes.get(id), perNodeTimeout);
+				if (ready) succeed(id);
 				else fail(id);
 			})();
 			continue;
@@ -518,7 +539,7 @@ async function connectLavalinkWithFallback(manager: LavalinkManager, timeoutMs: 
 			}
 			await new Promise((resolve) => setTimeout(resolve, 50));
 			const stable = manager.nodeManager.nodes.get(id);
-			if (stable?.connected) succeed(id);
+			if (isNodeReady(stable)) succeed(id);
 			else fail(id);
 		});
 	}
@@ -537,11 +558,11 @@ async function connectLavalinkWithFallback(manager: LavalinkManager, timeoutMs: 
 	}
 
 	const stableNode = manager.nodeManager.nodes.get(winnerId || "");
-	if (!stableNode?.connected) {
+	if (!isNodeReady(stableNode)) {
 		if (log) await log(`Lavalink node "${winnerId}" dropped immediately`);
 		return false;
 	}
-	if (log) await log(`Connected to Lavalink node "${stableNode.id}"`);
+	if (log) await log(`Connected to Lavalink node "${stableNode?.id}"`);
 	return true;
 }
 
@@ -833,7 +854,7 @@ function musicErrorMessage(err: any): string {
 
 function isKnownTransientMusicError(err: any): boolean {
 	const msg = musicErrorMessage(err);
-	return err?.name === "TimeoutError" || err?.code === 23 || err?.code === "ConnectionRefused" || err?.code === "ECONNRESET" || err?.code === "EPIPE" || err?.code === "ETIMEDOUT" || msg.includes("The operation timed out") || msg.includes("Unable to connect") || msg.includes("ConnectionRefused") || msg.includes("The node is not connected") || msg.includes("Node is not connected") || msg.includes("fetch failed") || msg.includes("ECONNREFUSED") || msg.includes("ECONNRESET") || msg.includes("EPIPE") || msg.includes("ETIMEDOUT") || msg.includes("WebSocket was closed before the connection was established");
+	return err?.name === "TimeoutError" || err?.code === 23 || err?.code === "ConnectionRefused" || err?.code === "ECONNRESET" || err?.code === "EPIPE" || err?.code === "ETIMEDOUT" || msg.includes("The operation timed out") || msg.includes("Unable to connect") || msg.includes("ConnectionRefused") || msg.includes("The node is not connected") || msg.includes("Node is not connected") || msg.includes("fetch failed") || msg.includes("ECONNREFUSED") || msg.includes("ECONNRESET") || msg.includes("EPIPE") || msg.includes("ETIMEDOUT") || msg.includes("WebSocket was closed before the connection was established") || msg.includes("not ready, or not up to date") || msg.includes("not ready or not up to date");
 }
 
 const MUSIC_RETRYABLE_CODES = new Set(["ECONNRESET", "ECONNREFUSED", "EPIPE", "ETIMEDOUT", "ENOTFOUND", "EAI_AGAIN", "ConnectionRefused"]);
@@ -843,7 +864,7 @@ export function isMusicConnectionError(err: any): boolean {
 	if (!err) return false;
 	if (MUSIC_RETRYABLE_CODES.has(err?.code)) return true;
 	const msg = musicErrorMessage(err);
-	return msg.includes("ECONNRESET") || msg.includes("ECONNREFUSED") || msg.includes("EPIPE") || msg.includes("ETIMEDOUT") || msg.includes("fetch failed") || msg.includes("Unable to connect") || msg.includes("The node is not connected") || msg.includes("Node is not connected") || msg.includes("WebSocket was closed before the connection was established") || msg.includes("All Lavalink nodes failed to connect");
+	return msg.includes("ECONNRESET") || msg.includes("ECONNREFUSED") || msg.includes("EPIPE") || msg.includes("ETIMEDOUT") || msg.includes("fetch failed") || msg.includes("Unable to connect") || msg.includes("The node is not connected") || msg.includes("Node is not connected") || msg.includes("WebSocket was closed before the connection was established") || msg.includes("All Lavalink nodes failed to connect") || msg.includes("not ready, or not up to date") || msg.includes("not ready or not up to date");
 }
 
 /** Run a Lavalink player op, retrying once after a node reconnect when the connection drops. Rethrows non-connection errors immediately and the last error if the retry also fails. */
@@ -923,7 +944,7 @@ const SOURCE_MANAGER_NAMES: Record<string, string> = {
 
 /** Pick a connected node that can actually play `track`; fall back to any connected node. */
 function findPlayerCapableNode(manager: any, excludedNodeId: string, track: any): any {
-	const connectedNodes = [...manager.nodeManager.nodes.values()].filter((n: any) => n.connected && n.id !== excludedNodeId);
+	const connectedNodes = [...manager.nodeManager.nodes.values()].filter((n: any) => isNodeReady(n) && n.id !== excludedNodeId);
 	if (connectedNodes.length === 0) return null;
 
 	if (!track) return connectedNodes[0];
@@ -959,8 +980,8 @@ function autoResumePlayer(player: LavalinkPlayer, reason: string) {
 			await new Promise((r) => setTimeout(r, 2500));
 
 			if (player.queue.current) {
-				if (!player.node?.connected) {
-					warnMusicThrottled(`resume-node:${player.guildId}`, `Auto-resume (${reason}) skipped for guild ${player.guildId}: Lavalink node is not connected`, 30_000);
+				if (!(await waitForNodeSession(player.node, 10_000))) {
+					warnMusicThrottled(`resume-node:${player.guildId}`, `Auto-resume (${reason}) skipped for guild ${player.guildId}: Lavalink node "${player.node?.id || "?"}" not ready (no session)`, 30_000);
 					return;
 				}
 
@@ -1463,7 +1484,7 @@ export async function getOrCreatePlayer(token: string, log?: (msg: string) => Pr
 				droppedNodeIds.add(node.id);
 
 				// Auto-switch: move any players stranded on this disconnected node to another connected node
-				const connectedNodes = [...manager.nodeManager.nodes.values()].filter((n) => n.connected && n.id !== node.id);
+				const connectedNodes = [...manager.nodeManager.nodes.values()].filter((n) => isNodeReady(n) && n.id !== node.id);
 				if (connectedNodes.length > 0) {
 					for (const player of manager.players.values()) {
 						if (player.node && player.node.id === node.id) {
@@ -1474,7 +1495,7 @@ export async function getOrCreatePlayer(token: string, log?: (msg: string) => Pr
 									// Skip changeNode for dead contexts/nodes or missing voice data (throws); event can race destroy.
 									if (!players.has(token)) return;
 									if (manager.players.get(player.guildId) !== player) return;
-									if (!fallbackNode.connected) return;
+									if (!isNodeReady(fallbackNode)) return;
 									const voice = (player as any).voice;
 									if (!voice?.endpoint || !voice?.sessionId || !voice?.token) return;
 									warnMusicThrottled(`node-switch:${player.guildId}`, `Switched guild ${player.guildId} from "${node.id}" to "${fallbackNode.id}"`, 10_000);
@@ -1642,6 +1663,7 @@ export async function destroyPlayer(token: string): Promise<boolean> {
 
 	// Remove from map first to prevent 24/7 reconnect from re-creating
 	players.delete(token);
+	pendingPlayers.delete(token);
 
 	// Clean up last known voice channels and voice status settings for this token
 	for (const [key] of lastVoiceChannel) {
@@ -2133,7 +2155,7 @@ export async function fillAutoplay(player: LavalinkPlayer, baseTrack?: Track) {
 
 				currentAutoplayCount = player.queue.tracks.filter((t) => (t.requester as any)?.isAutoplay).length;
 				if (!player.playing && !player.paused) {
-					if (!player.node?.connected) break;
+					if (!(await waitForNodeSession(player.node, 5_000))) break;
 					await player.play();
 				}
 			}

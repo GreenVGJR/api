@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 const app = new Hono();
 
-import { getOrCreatePlayer, resolveVoiceChannel, formatTrack, hasActivePlayer, set247, get247, clear247, createMusicStream, checkVoicePermissions, formatDuration, setVoiceStatus, voiceStatusStore, PLATFORM_SEARCH, localNode, getLavalinkNodeIds, ensureNodeConnected } from "../../functions/musicPlayer.js";
+import { getOrCreatePlayer, resolveVoiceChannel, formatTrack, hasActivePlayer, set247, get247, clear247, createMusicStream, checkVoicePermissions, formatDuration, setVoiceStatus, voiceStatusStore, PLATFORM_SEARCH, localNode, getLavalinkNodeIds, ensureNodeConnected, waitForNodeSession, findReadyNodeId, isNodeReady, chooseReadyNodeId } from "../../functions/musicPlayer.js";
 import { SCMusic, SPMusic, YTMusic, YTVideo, Deezer, Tidal, infoYoutube, infoSpotify, infoITunes, infoSoundcloud, infoSoundcloudStreams, commonHeaders } from "../../functions/request.js";
 import { getActiveFilters } from "./filters.js";
 import { parseYtInitial } from "../../functions/request.ts";
@@ -547,32 +547,9 @@ app.get("/play", async (c) => {
 
 			if (!gp) {
 				await log("Creating Lavalink player...");
-				// Prefer a remote node over local (vgjr); explicitly pick + connect it so the manager avoids an unconnected node.
+				// Prefer a remote node over local (vgjr); pick a fully ready node (WS session) so the player doesn't land on a wedged node.
 				const preferredNodeIds = getLavalinkNodeIds(false);
-				let chosenNodeId: string | null = null;
-				// 1. Try to find an already connected node
-				for (const id of preferredNodeIds) {
-					const existingNode = manager.nodeManager.nodes.get(id);
-					if (existingNode?.connected) {
-						chosenNodeId = id;
-						break;
-					}
-				}
-				// 2. If none connected, try to connect one and verify stability
-				if (!chosenNodeId) {
-					for (const id of preferredNodeIds) {
-						const node = await ensureNodeConnected(manager, id, log);
-						if (node) {
-							await new Promise((r) => setTimeout(r, 50)); // Stability check
-							if (node.connected) {
-								chosenNodeId = id;
-								break;
-							} else {
-								if (log) await log(`Lavalink node "${id}" dropped immediately — trying next`);
-							}
-						}
-					}
-				}
+				const chosenNodeId = await chooseReadyNodeId(manager, preferredNodeIds, log);
 				if (!chosenNodeId) throw new Error("No Lavalink node is currently reachable");
 				await log(`Using Lavalink node "${chosenNodeId}"`);
 				gp = await manager.createPlayer({
@@ -636,7 +613,7 @@ app.get("/play", async (c) => {
 				for (const id of probeIds) {
 					ensureNodeConnected(manager, id, undefined, NODE_PROBE_TIMEOUT_MS)
 						.then((node) => {
-							if (node?.connected) pushConnected(node);
+							if (isNodeReady(node)) pushConnected(node);
 							else nodeCooldowns.set(id, Date.now() + NODE_COOLDOWN_MS);
 						})
 						.catch(() => nodeCooldowns.set(id, Date.now() + NODE_COOLDOWN_MS))
@@ -1032,7 +1009,7 @@ app.get("/play", async (c) => {
 			return;
 		}
 
-		const { gp: guildPlayer, isNewGP: isNewGuildPlayer } = setup.value;
+		let { gp: guildPlayer, isNewGP: isNewGuildPlayer } = setup.value;
 		const tracks = searchResult.value.tracks;
 		const isPlaylist = searchResult.value.loadType === "playlist";
 		let responseTrack = tracks[0];
@@ -1097,6 +1074,43 @@ app.get("/play", async (c) => {
 
 		if (!guildPlayer.playing && !guildPlayer.paused) {
 			try {
+				// Playback requires the node's WS session (ready op); search over
+				// REST can succeed before that arrives. Wait for it, and move to
+				// a ready node if this one never becomes ready (e.g. wedged node).
+				let nodeReady = await waitForNodeSession(guildPlayer.node, 10_000);
+				if (!nodeReady) {
+					const readyNodeId = findReadyNodeId((guildPlayer as any).LavalinkManager);
+					if (readyNodeId && readyNodeId !== guildPlayer.node?.id) {
+						await log(`Lavalink node "${guildPlayer.node?.id}" not ready (no session) — moving player to ready node "${readyNodeId}"`);
+						try {
+							await guildPlayer.moveNode(readyNodeId);
+						} catch (moveErr: any) {
+							const moveMsg = String(moveErr?.message || moveErr || "");
+							if (!moveMsg.includes("Voice Data is missing")) throw moveErr;
+							// moveNode needs voice state held by the old node; when the old
+							// node never had a session there is none. Recreate on the ready node.
+							await log(`Node move failed (${moveMsg}) — recreating player on ready node "${readyNodeId}"`);
+							const oldPlayer = guildPlayer;
+							const currentTrack = oldPlayer.queue.current;
+							const queuedTracks = [...oldPlayer.queue.tracks];
+							const vcId = oldPlayer.voiceChannelId || (oldPlayer as any).options?.voiceChannelId;
+							if (!vcId) throw moveErr;
+							await oldPlayer.destroy();
+							guildPlayer = await manager.createPlayer({
+								guildId,
+								voiceChannelId: vcId,
+								selfDeaf: isDeaf,
+								selfMute: false,
+								node: readyNodeId as any,
+							});
+							await guildPlayer.connect();
+							if (currentTrack) guildPlayer.queue.current = currentTrack as any;
+							if (queuedTracks.length) (guildPlayer.queue as any).tracks = queuedTracks;
+						}
+						nodeReady = await waitForNodeSession(guildPlayer.node, 10_000);
+					}
+				}
+				if (!nodeReady) throw new Error(`Lavalink node "${guildPlayer.node?.id || "?"}" is not ready (no session)`);
 				await Promise.race([guildPlayer.play(), new Promise((_, reject) => setTimeout(() => reject(new Error("Play request timed out after 30s")), 30_000))]);
 			} catch (err: any) {
 				await log(`Play failed: ${err?.message || err}`);

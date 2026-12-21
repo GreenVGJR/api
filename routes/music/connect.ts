@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 const app = new Hono();
 
-import { getOrCreatePlayer, resolveVoiceChannel, hasActivePlayer, set247, get247, createMusicStream } from "../../functions/musicPlayer.js";
+import { getOrCreatePlayer, resolveVoiceChannel, hasActivePlayer, set247, get247, createMusicStream, getLavalinkNodeIds, chooseReadyNodeId } from "../../functions/musicPlayer.js";
 
 app.get("/connect", async (c) => {
 	const token = c.req.query("token");
@@ -71,11 +71,14 @@ app.get("/connect", async (c) => {
 
 		if (!guildPlayer) {
 			await log("Creating new Lavalink player and joining voice channel...");
+			const chosenNodeId = await chooseReadyNodeId(manager, getLavalinkNodeIds(false), log);
+			if (!chosenNodeId) throw new Error("No Lavalink node is currently reachable");
 			guildPlayer = await manager.createPlayer({
 				guildId,
 				voiceChannelId: vId,
 				selfDeaf: isDeaf,
 				selfMute: false,
+				node: chosenNodeId as any,
 			});
 			await guildPlayer.connect();
 		} else if (needsMove) {

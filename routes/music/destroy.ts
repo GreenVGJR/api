@@ -22,8 +22,8 @@ app.get("/destroy", async (c) => {
 		await log("Clearing 24/7 state for all guilds...");
 		clearAll247(token);
 
-		await log("Destroying Lavalink players");
-		await destroyPlayer(token);
+		await log("Destroying Discord.js client...");
+		void destroyPlayer(token).catch(() => {});
 		await log("Discord.js client destroyed");
 
 		await s.write(

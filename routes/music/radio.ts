@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 const app = new Hono();
 
-import { getOrCreatePlayer, resolveVoiceChannel, formatTrack, hasActivePlayer, set247, get247, clear247, createMusicStream, checkVoicePermissions, setVoiceStatus, voiceStatusStore, getLavalinkNodeIds, ensureNodeConnected } from "../../functions/musicPlayer.js";
+import { getOrCreatePlayer, resolveVoiceChannel, formatTrack, hasActivePlayer, set247, get247, clear247, createMusicStream, checkVoicePermissions, setVoiceStatus, voiceStatusStore, getLavalinkNodeIds, ensureNodeConnected, isNodeReady, chooseReadyNodeId } from "../../functions/musicPlayer.js";
 import { commonHeaders } from "../../functions/request.js";
 import { radioStreamUrls } from "../../functions/radioProxy.js";
 import { getActiveFilters } from "./filters.js";
@@ -160,30 +160,7 @@ app.get("/radio", async (c) => {
 		await log("Creating Lavalink player for radio streaming...");
 		// Prefer the local (vgjr) node over remote; explicitly pick + connect it so the manager avoids an unconnected node.
 		const preferredNodeIds = getLavalinkNodeIds(true);
-		let chosenNodeId: string | null = null;
-		// 1. Try to find an already connected node
-		for (const id of preferredNodeIds) {
-			const existingNode = manager.nodeManager.nodes.get(id);
-			if (existingNode?.connected) {
-				chosenNodeId = id;
-				break;
-			}
-		}
-		// 2. If none connected, try to connect one and verify stability
-		if (!chosenNodeId) {
-			for (const id of preferredNodeIds) {
-				const node = await ensureNodeConnected(manager, id, log);
-				if (node) {
-					await new Promise((r) => setTimeout(r, 50)); // Stability check
-					if (node.connected) {
-						chosenNodeId = id;
-						break;
-					} else {
-						if (log) await log(`Lavalink node "${id}" dropped immediately — trying next`);
-					}
-				}
-			}
-		}
+		const chosenNodeId = await chooseReadyNodeId(manager, preferredNodeIds, log);
 		if (!chosenNodeId) {
 			await log("No Lavalink node is currently reachable");
 			await s.write(
@@ -232,7 +209,7 @@ app.get("/radio", async (c) => {
 			if (nodeId !== currentNodeId) {
 				await log(`Search failed on "${currentNodeId}", trying next node "${nodeId}"...`);
 				const target = await ensureNodeConnected(manager, nodeId as string, log);
-				if (!target || !target.connected) {
+				if (!target || !isNodeReady(target)) {
 					await log(`Node "${nodeId}" is unavailable, skipping...`);
 					continue;
 				}

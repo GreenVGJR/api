@@ -818,7 +818,7 @@ const parseLooseJsValue = (input: string): any => {
 					pos++;
 					break;
 				}
-				throw new Error("Expected comma or closing brace");
+				throw new Error(`Expected comma or closing brace at ${pos}: ${JSON.stringify(input.slice(pos, pos + 60))}`);
 			}
 			return obj;
 		}
@@ -841,16 +841,21 @@ const parseLooseJsValue = (input: string): any => {
 					pos++;
 					break;
 				}
-				throw new Error("Expected comma or closing bracket");
+				throw new Error(`Expected comma or closing bracket at ${pos}: ${JSON.stringify(input.slice(pos, pos + 60))}`);
 			}
 			return arr;
 		}
 		if (ch === '"' || ch === "'" || ch === "`") return parseString();
 		const rest = input.slice(pos);
-		const num = /^-?\d+(\.\d+)?([eE][+-]?\d+)?/.exec(rest);
+		if (/^void\b/.test(rest)) {
+			pos += 4;
+			parseValue();
+			return undefined;
+		}
+		const num = /^-?(?:0[xX][0-9a-fA-F]+|\d+\.?\d*(?:[eE][+-]?\d+)?|\.\d+(?:[eE][+-]?\d+)?)n?\b/.exec(rest);
 		if (num) {
 			pos += num[0].length;
-			return Number(num[0]);
+			return Number(num[0].replace(/n$/, ""));
 		}
 		const lit = /^(?:true|false|null|undefined)\b/.exec(rest);
 		if (lit) {
@@ -863,7 +868,7 @@ const parseLooseJsValue = (input: string): any => {
 			pos += ident[0].length;
 			return null;
 		}
-		throw new Error("Unexpected token");
+		throw new Error(`Unexpected token at ${pos}: ${JSON.stringify(rest.slice(0, 60))}`);
 	};
 	const value = parseValue();
 	skipWs();
@@ -4727,6 +4732,38 @@ export const infoYoutubeChannel = async function infoYoutubeChannel(url: string,
 			channelMetadata["verified_type"] = null;
 		}
 
+		// Animated banners are a looping video clip under
+		// pageHeaderViewModel.background.cinematicContainerViewModel.
+		const findVideoBanner = (obj: any, inside = false): any => {
+			if (!obj || typeof obj !== "object") return null;
+			if (Array.isArray(obj)) {
+				for (const item of obj) {
+					const found = findVideoBanner(item, inside);
+					if (found) return found;
+				}
+				return null;
+			}
+			if (inside && obj.playbackCommand) return obj;
+			for (const [key, value] of Object.entries(obj)) {
+				const found = findVideoBanner(value, inside || key === "videoBannerViewModel");
+				if (found) return found;
+			}
+			return null;
+		};
+		const videoBannerNode = findVideoBanner(data?.header?.pageHeaderRenderer) || findVideoBanner(modernHeader);
+		let bannerVideo: any = null;
+		if (videoBannerNode) {
+			const watch = videoBannerNode.playbackCommand?.innertubeCommand?.watchEndpoint;
+			const clip = watch?.watchEndpointClipConfig?.clipConfig;
+			if (watch?.videoId) {
+				bannerVideo = {
+					videoId: watch.videoId,
+					startMs: clip?.startTimeMs !== undefined ? Number(clip.startTimeMs) : null,
+					endMs: clip?.endTimeMs !== undefined ? Number(clip.endTimeMs) : null,
+				};
+			}
+		}
+
 		if (!channelMetadata["banner"]) {
 			const b1 = data?.header?.pageHeaderRenderer?.banner?.imageBannerViewModel?.image?.thumbnail?.thumbnails || data?.header?.pageHeaderRenderer?.banner?.imageBannerViewModel?.image?.sources;
 			const b2 = modernHeader?.banner?.imageBannerViewModel?.image?.thumbnail?.thumbnails || modernHeader?.banner?.imageBannerViewModel?.image?.sources;
@@ -4735,6 +4772,7 @@ export const infoYoutubeChannel = async function infoYoutubeChannel(url: string,
 			if (b1) channelMetadata["banner"] = b1;
 			else if (b2) channelMetadata["banner"] = b2;
 			else if (b3) channelMetadata["banner"] = b3;
+			else if (bannerVideo) channelMetadata["banner"] = []; // keep animated banner key position like static ones
 		}
 
 		if (!channelMetadata["avatar"]) {
@@ -5095,7 +5133,12 @@ export const infoYoutubeChannel = async function infoYoutubeChannel(url: string,
 		};
 
 		const processedMetadata = { ...channelMetadata };
-		if (processedMetadata["banner"]) processedMetadata["banner"] = processBanner(processedMetadata["banner"]);
+		const processedBanner = processedMetadata["banner"] ? processBanner(processedMetadata["banner"]) : null;
+		if (processedBanner || bannerVideo) {
+			processedMetadata["banner"] = { ...(processedBanner ?? {}), ...(bannerVideo ?? {}) };
+		} else if ("banner" in processedMetadata) {
+			processedMetadata["banner"] = processedBanner;
+		}
 		if (processedMetadata["avatar"]) processedMetadata["avatar"] = processAvatar(processedMetadata["avatar"]);
 
 		return {
@@ -16721,7 +16764,6 @@ const googleWebSolve = async (url: string, imageSearch = false): Promise<any | n
 	});
 	mergeGoogleTrustCookies(res?.cookies);
 	if (!res?.success || !res.html) {
-		if (res && !res.success) console.warn(`googleWebSearch: browser fetch failed: ${String(res.error ?? "unknown").slice(0, 160)}`);
 		return null;
 	}
 	return res;
@@ -16810,7 +16852,7 @@ const googleWebSearchFor = async (query: string, url: string, parse: (html: stri
 
 export const googleWebSearch = async (query: string): Promise<any> => googleWebSearchFor(query, `https://www.google.com/search?q=${encodeURIComponent(query)}&udm=web`);
 
-export const googleImgWebSearch = async (query: string): Promise<any> => googleWebSearchFor(query, `https://www.google.com/search?q=${encodeURIComponent(query)}&udm=2&tbm=isch`, parseGoogleImageItems, 100, "imageUrl");
+export const googleImgWebSearch = async (query: string): Promise<any> => googleWebSearchFor(query, `https://www.google.com/search?q=${encodeURIComponent(query)}&udm=2&tbm=isch&tbs=imgo:1`, parseGoogleImageItems, 100, "imageUrl");
 
 // ─── Yahoo search (web + image) ───────────────────────────────────────────────
 
@@ -17600,6 +17642,268 @@ export const bingImageSearch = async (query: string): Promise<any> => {
 		}
 
 		return { total: data.length, data };
+	} catch (e) {
+		console.error(e);
+		return null;
+	}
+};
+
+// ──── Brave image search (web SERP, raw results) ────
+// Brave ships the full result set in its SvelteKit hydration payload: a
+// kit.start(...) script whose data array holds JS-object nodes, sometimes
+// IIFE-compressed ((function(a,b){return {...}})(...)). Results are returned
+// raw like bingImageSearch. Plain fetch gets a 429 shell here, so this goes
+// through the shared Chrome httpcloak session like Bing.
+
+let braveCloakSessionRef: any = null;
+const braveCloakSession = (): any => {
+	if (!braveCloakSessionRef) {
+		braveCloakSessionRef = new HttpcloakSession({
+			preset: HttpcloakPreset.CHROME_LATEST_WINDOWS,
+			httpVersion: "h2",
+			timeout: 30,
+		});
+	}
+	return braveCloakSessionRef;
+};
+
+const BRAVE_CLOAK_CONCURRENCY = 3;
+let braveCloakActive = 0;
+const braveCloakQueue: Array<() => void> = [];
+
+const braveCloakAcquire = (): Promise<void> => {
+	if (braveCloakActive < BRAVE_CLOAK_CONCURRENCY) {
+		braveCloakActive++;
+		return Promise.resolve();
+	}
+	return new Promise<void>((resolve) => braveCloakQueue.push(resolve));
+};
+
+const braveCloakRelease = (): void => {
+	const next = braveCloakQueue.shift();
+	if (next) next();
+	else braveCloakActive--;
+};
+
+const braveCloakFetch = async (url: string): Promise<{ html: string; status: number } | null> => {
+	await braveCloakAcquire();
+	try {
+		const res: any = await braveCloakSession().get(url, {
+			headers: {
+				Referer: "https://search.brave.com/images",
+				"Accept-Language": "en-US,en;q=0.9",
+			},
+			fetchMode: "navigate",
+		});
+		return {
+			html: String(res?.text ?? ""),
+			status: Number(res?.statusCode ?? 0),
+		};
+	} catch {
+		return null;
+	} finally {
+		braveCloakRelease();
+	}
+};
+
+// Index just past the bracket matching the opener at openPos; -1 when unbalanced.
+const braveMatchBracket = (text: string, openPos: number): number => {
+	const pairs: Record<string, string> = { "{": "}", "[": "]", "(": ")" };
+	const stack: string[] = [pairs[text[openPos]!]!];
+	let quote: string | null = null;
+	let escaped = false;
+	for (let i = openPos + 1; i < text.length; i++) {
+		const ch = text[i]!;
+		if (quote) {
+			if (escaped) escaped = false;
+			else if (ch === "\\") escaped = true;
+			else if (ch === quote) quote = null;
+			continue;
+		}
+		if (ch === '"' || ch === "'" || ch === "`") quote = ch;
+		else if (pairs[ch]) stack.push(pairs[ch]!);
+		else if (ch === "}" || ch === "]" || ch === ")") {
+			if (stack.pop() !== ch) return -1;
+			if (stack.length === 0) return i + 1;
+		}
+	}
+	return -1;
+};
+
+const braveSplitTopLevel = (text: string): string[] => {
+	const parts: string[] = [];
+	const pairs: Record<string, string> = { "{": "}", "[": "]", "(": ")" };
+	let depth = 0;
+	let quote: string | null = null;
+	let escaped = false;
+	let start = 0;
+	for (let i = 0; i < text.length; i++) {
+		const ch = text[i]!;
+		if (quote) {
+			if (escaped) escaped = false;
+			else if (ch === "\\") escaped = true;
+			else if (ch === quote) quote = null;
+			continue;
+		}
+		if (ch === '"' || ch === "'" || ch === "`") quote = ch;
+		else if (pairs[ch]) depth++;
+		else if (ch === "}" || ch === "]" || ch === ")") depth--;
+		else if (ch === "," && depth === 0) {
+			parts.push(text.slice(start, i).trim());
+			start = i + 1;
+		}
+	}
+	const tail = text.slice(start).trim();
+	if (tail || parts.length) parts.push(tail);
+	return parts;
+};
+
+// Whole-word param substitution outside strings; skips object-key positions.
+const braveSubstituteParams = (text: string, params: Map<string, string>): string => {
+	let out = "";
+	let quote: string | null = null;
+	let escaped = false;
+	let lastNonWs = "";
+	for (let i = 0; i < text.length; i++) {
+		const ch = text[i]!;
+		if (quote) {
+			out += ch;
+			if (escaped) escaped = false;
+			else if (ch === "\\") escaped = true;
+			else if (ch === quote) quote = null;
+			continue;
+		}
+		if (ch === '"' || ch === "'" || ch === "`") {
+			quote = ch;
+			out += ch;
+			lastNonWs = ch;
+			continue;
+		}
+		if (/[A-Za-z_$]/.test(ch)) {
+			let j = i + 1;
+			while (j < text.length && /[\w$]/.test(text[j]!)) j++;
+			const ident = text.slice(i, j);
+			let k = j;
+			while (k < text.length && /\s/.test(text[k]!)) k++;
+			const isKey = text[k] === ":" && (lastNonWs === "{" || lastNonWs === ",");
+			out += !isKey && params.has(ident) ? params.get(ident)! : ident;
+			lastNonWs = "x";
+			i = j - 1;
+			continue;
+		}
+		out += ch;
+		if (!/\s/.test(ch)) lastNonWs = ch;
+	}
+	return out;
+};
+
+const BRAVE_IIFE_FN_RE = /\(function\s*\(([^)]*)\)\s*\{\s*return\s*/;
+const BRAVE_IIFE_ARROW_RE = /\(\(([^)]*)\)\s*=>\s*\(/;
+
+// Resolves (function(a,b){return {...}})(args) / ((a,b)=>({...}))(args) nodes.
+const braveResolveIifes = (text: string): string => {
+	for (let iter = 0; iter < 32; iter++) {
+		const fn = BRAVE_IIFE_FN_RE.exec(text);
+		const arrow = BRAVE_IIFE_ARROW_RE.exec(text);
+		if (!fn && !arrow) break;
+		const useFn = fn !== null && (arrow === null || fn.index <= arrow.index);
+		const m = (useFn ? fn : arrow)!;
+		const params = m[1]!
+			.split(",")
+			.map((p) => p.trim())
+			.filter(Boolean);
+		const objStart = m.index + m[0].length;
+		const objText = extractBalancedJsObjectAt(text, objStart);
+		if (!objText) break;
+		let pos = objStart + objText.length;
+		const skipWs = () => {
+			while (pos < text.length && /\s/.test(text[pos]!)) pos++;
+		};
+		// IIFE tails vary: (function(a,b){return {...}}(args)) calls inside the
+		// group parens, (function(a,b){return {...}})(args) / ((a,b)=>({...}))(args)
+		// call outside them. Consume closers on both sides of the args.
+		skipWs();
+		if (text[pos] === "}") pos++;
+		skipWs();
+		while (text[pos] === ")") {
+			pos++;
+			skipWs();
+		}
+		if (text[pos] !== "(") break;
+		const argsEnd = braveMatchBracket(text, pos);
+		if (argsEnd === -1) break;
+		const args = braveSplitTopLevel(text.slice(pos + 1, argsEnd - 1));
+		const map = new Map<string, string>();
+		params.forEach((param, i) => map.set(param, args[i] ?? "null"));
+		let callEnd = argsEnd;
+		for (;;) {
+			let p = callEnd;
+			while (p < text.length && /\s/.test(text[p]!)) p++;
+			if (text[p] !== ")") break;
+			callEnd = p + 1;
+		}
+		text = text.slice(0, m.index) + braveSubstituteParams(objText, map) + text.slice(callEnd);
+	}
+	return text;
+};
+
+const braveExtractImageResults = (html: string): { results: any[] | null; noResults: boolean } => {
+	const kitIdx = html.indexOf("kit.start(");
+	if (kitIdx === -1) return { results: null, noResults: false };
+	const dataIdx = html.indexOf("data:", kitIdx);
+	if (dataIdx === -1) return { results: null, noResults: false };
+	const arrStart = html.indexOf("[", dataIdx);
+	if (arrStart === -1) return { results: null, noResults: false };
+	const arrEnd = braveMatchBracket(html, arrStart);
+	if (arrEnd === -1) return { results: null, noResults: false };
+	const resolved = braveResolveIifes(html.slice(arrStart, arrEnd));
+	// Parse node-by-node so one exotic layout node cannot sink the results node.
+	const inner = resolved.slice(1, -1).trim();
+	const nodeTexts = inner ? braveSplitTopLevel(inner) : [];
+	let logged = false;
+	for (const nodeText of nodeTexts) {
+		let node: any;
+		try {
+			node = parseLooseJsValue(nodeText);
+		} catch (e) {
+			if (!logged) {
+				logged = true;
+				console.error("braveImageSearch node parse failed:", String(e).slice(0, 160));
+			}
+			continue;
+		}
+		const data = node?.data;
+		if (data?.noResults === true) return { results: null, noResults: true };
+		const response = data?.body?.response ?? data?.response;
+		if (Array.isArray(response?.results)) return { results: response.results, noResults: false };
+	}
+	return { results: null, noResults: false };
+};
+
+export const braveImageSearch = async (query: string): Promise<any> => {
+	if (!query) return null;
+
+	try {
+		const url = `https://search.brave.com/images?q=${encodeURIComponent(query)}&source=web`;
+		const res = await braveCloakFetch(url);
+		if (!res) return null;
+
+		if (res.status !== 200) {
+			console.error("braveImageSearch failed", res.status);
+			return { error: "Upstream failed" };
+		}
+
+		const { results, noResults } = braveExtractImageResults(res.html);
+		if (!results || results.length === 0) {
+			if (results || noResults) return { error: "No results from Brave" };
+			console.error("braveImageSearch: no results node in payload, html len", res.html.length);
+			if (/(?:verify you are (?:a )?human|are you a robot|please (?:solve|complete) the captcha|checking your browser)/i.test(res.html)) {
+				return { error: "Brave asking to verify you're not a bot" };
+			}
+			return { error: "Brave payload not found" };
+		}
+
+		return { total: results.length, data: results };
 	} catch (e) {
 		console.error(e);
 		return null;

@@ -977,7 +977,7 @@ function isVerifying() {
 }
 
 function isBusy() {
-  return isLoading || isCoolingDown || turnstileRendered || !!document.getElementById("turnstileWidget") || isVerifying() || (statusText && statusText.textContent === "Connecting");
+  return isLoading || isCoolingDown || turnstileRendered || !!document.getElementById("turnstileWidget") || isVerifying() || (statusText && (statusText.textContent === "Connecting" || statusText.textContent.startsWith("Rendering")));
 }
 
 document.addEventListener("click", (event) => {
@@ -1309,6 +1309,25 @@ async function performRequest(targetUrl, retryCount = 0, vsPopupRetried = false)
 
   let resultData = null;
   let response = null;
+  let deferFinish = false;
+  let loadFinished = false;
+  const finishLoading = () => {
+    if (retryCount !== 0 || loadFinished) return;
+    loadFinished = true;
+    isLoading = false;
+    if (!hasConnection()) {
+      isCoolingDown = false;
+      updateConnectionUI();
+    } else {
+      setSendButtonLabel("Send");
+      isCoolingDown = true;
+      sendBtn.classList.add("opacity-50", "cursor-not-allowed");
+      setTimeout(() => {
+        isCoolingDown = false;
+        updateConnectionUI();
+      }, 300);
+    }
+  };
 
   try {
     const startTime = performance.now();
@@ -1580,10 +1599,12 @@ async function performRequest(targetUrl, retryCount = 0, vsPopupRetried = false)
                 preElement.innerHTML = fragments.join("");
                 preElement.scrollTop = scrollTop;
                 updateStatusUI(resOk, resStatus, duration);
+                finishLoading();
               }, 270);
             }
           };
 
+          deferFinish = true;
           setTimeout(() => {
             requestAnimationFrame(buildColorfulChunk);
           }, 240);
@@ -1592,7 +1613,10 @@ async function performRequest(targetUrl, retryCount = 0, vsPopupRetried = false)
           let chunkIndex = 0;
 
           const processChunk = () => {
-            if (chunkIndex >= lines.length) return;
+            if (chunkIndex >= lines.length) {
+              finishLoading();
+              return;
+            }
 
             const deadline = performance.now() + 50;
             const fragments = [];
@@ -1617,9 +1641,12 @@ async function performRequest(targetUrl, retryCount = 0, vsPopupRetried = false)
 
             if (chunkIndex < lines.length) {
               requestAnimationFrame(processChunk);
+            } else {
+              finishLoading();
             }
           };
 
+          deferFinish = true;
           processChunk();
           updateStatusUI(response.ok, response.status, duration);
         }
@@ -1630,7 +1657,8 @@ async function performRequest(targetUrl, retryCount = 0, vsPopupRetried = false)
     responseArea.innerHTML = `<span class="text-red-400">Error: ${err.message}</span>`;
     setStatus("red-500", "Failed", "text-red-400");
   } finally {
-    if (retryCount === 0) {
+    if (retryCount === 0 && !deferFinish && !loadFinished) {
+      loadFinished = true;
       isLoading = false;
       response = null;
       if (!hasConnection()) {

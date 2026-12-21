@@ -7,7 +7,7 @@
 		"entities": "^9.0.0",
 		"hono": "^5.0.4",
 		"httpcloak": "1.7.4",
-		"jsdom": "31.0.1",
+		"jsdom": "31.3.0",
 		"lavalink-client": "^2.11.2",
 		"rusteerio": "^2.0.0",
 		"x-client-transaction-id": "^0.3.3"

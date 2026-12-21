@@ -11,20 +11,229 @@ import { userAgentChrome } from "./types/headers.js";
 import { load as rusteerioLoad } from "rusteerio";
 
 const requireModule = createRequire(import.meta.url);
-let JSDOMCtor: any;
-const getJSDOM = () => (JSDOMCtor ??= requireModule("jsdom").JSDOM);
 
+let JSDOMCtor: any;
 export let twitterDocument: any = null;
 export let twitterTransaction: any = null;
+
 export const twitterObj: Record<string, any> = {};
 
 export let keytidal: string | undefined = "txNoH4kkV41MfH25";
+
 export const keytidalopen: string = "txNoH4kkV41MfH25";
+
 export let flickrCookies = "";
+
+const CONSUMER_KEY_MACK = "audiomack-web";
+const CONSUMER_SECRET_MACK = "bd8a07e9f23fbe9d808646b730f89b8e";
+const STRICT_URI_RE = /[!'()*]/g;
+
+type OAuthParamValue = string | number | boolean;
+
+const magnificChromeUA = userAgentChrome;
+
+let qrb_8lw: string | null = null;
+let tum_1ph = 0;
+// ---- Startpage Anubis (parallel fast-PoW solver) ----
+let spc_1qw: string | null = null;
+let spe_5qw = 0;
+let spi_9qw: Promise<{
+	cookie: string;
+	reused: boolean;
+	attempts: number;
+} | null> | null = null;
+
+const SP_NONCE_CAP = 50_000_000;
+// Parallel SHA256(randomData + nonce) search: workers check i, i+N...; first match wins, attempts = nonce + 1.
+// Fastest loop is crypto.hash one-shot (416k vs 156k h/s) with Buffer byte-check; workers persist across solves.
+const powWorkerCode = "const{parentPort}=require('node:worker_threads');" + "const crypto=require('node:crypto');" + "const oneShot=typeof crypto.hash==='function';" + "parentPort.on('message',(job)=>{" + "const{solveId,randomData,full,half,index,stride,cap,stop}=job;" + "const flag=new Int32Array(stop);" + "let nonce=index;for(;;){" + "let d;" + "if(oneShot){d=crypto.hash('sha256',randomData+nonce,'buffer');}" + "else{d=crypto.createHash('sha256').update(randomData+nonce,'utf8').digest();}" + "let ok=true;" + "for(let b=0;b<full;b++){if(d[b]!==0){ok=false;break;}}" + "if(ok&&half&&(d[full]&240)!==0){ok=false;}" + "if(ok){parentPort.postMessage({solveId:solveId,nonce:nonce,hash:d.toString('hex')});return;}" + "nonce+=stride;" + "if((nonce&255)===0&&Atomics.load(flag,0)!==0){parentPort.postMessage({solveId:solveId,stopped:true});return;}" + "if(nonce>cap){parentPort.postMessage({solveId:solveId,exhausted:true});return;}" + "}});";
+
+let powPoolSize = 0;
+let powPool: Worker[] = [];
+let powSolveSeq = 0;
+let powActive = false;
+
+const powQueue: Array<() => void> = [];
+const powPending = new Map<
+	number,
+	{
+		resolve: (v: { nonce: number; hash: string } | null) => void;
+		finish: (v: { nonce: number; hash: string } | null) => void;
+		stop: Int32Array;
+		remaining: number;
+		done: boolean;
+		randomData: string;
+		difficulty: number;
+		retried: boolean;
+	}
+>();
+const ncd_3qy = "br1aemAN9owlYRs9NnsA";
+const kjx_2ge = 12 * 3600 * 1000;
+const rmm_4wq = 30000;
+
+interface tdw_9uf {
+	key: string;
+	bg: any;
+	expire: number;
+}
+
+let nfr_4qx: tdw_9uf | null = null;
+let uom_7gs: Promise<tdw_9uf | null> | null = null;
+
+const SEED_O = 1789537805;
+const SEED_E = 9959949970;
+const ENCRYPT_SEED = 1809053797;
+const IV_XOR = 11027890091;
+const DEFAULT_V = 741130091;
+const DDV = "5.11.5";
+export const DATADOME_UA = userAgentChrome;
+
+interface Signal {
+	key: string;
+	value: any;
+}
+
+const BCHK_APIS = ["AppBannerPromptResult", "webkitRTCPeerConnection", "webkitAudioContext", "webkitRequestAnimationFrame", "chrome.runtime", "chrome.webstore", "console.context", "InputMethodContext", "SVGAnimationElement", "SVGPathSegList", "PasswordCredential", "ViewTransition", "VisualViewport.prototype.segments", "DeprecationReportBody", "MathMLElement", "opr", "CSS2Properties.prototype.colorScheme", "WebKitCSSMatrix", "SVGTextPositioningElement", "XMLHttpRequestEventTarget", "TextDecoderStream", "onloadend", "WritableStream", "TransformStream", "TextTrackCue", "WeakRef", "VisualViewport", "StyleSheet", "RTCDtlsTransport", "Atomics", "StaticRange", "UIEvent", "VideoStreamTrack", "OfflineResourceList", "SVGGeometryElement", "RTCDataChannel", "VTTRegion", "AbortController", "Controllers", "onanimationcancel", "SVGDocument", "IIRFilterNode", "RTCStatsReport", "MediaStreamTrack", "CSS2Properties.prototype.MozOsxFontSmoothing", "CropTarget", "BatteryManager", "LaunchQueue", "CSSFontPaletteValuesRule", "PushSubscriptionOptions", "DOMSettableTokenList", "RTCTrackEvent", "MozSmsMessage", "ServiceWorkerContainer", "CanvasCaptureMediaStream", "DeviceStorage", "XPathNSResolver", "SmartCardEvent", "WeakSet", "MozMobileMessageManager", "External.prototype.getHostEnvironmentValue", "WindowUtils", "XPathNamespace", "SVGFEDropShadowElement", "SharedWorker", "WorkerMessageEvent", "CSS2Properties.prototype.MozOSXFontSmoothing", "AudioSinkInfo", "Notification.prototype.image", "ContentVisibilityAutoStateChangeEvent", "PerformanceResourceTiming.prototype.renderBlockingStatus", "console.createTask", "PerformanceServerTiming", "CanvasFilter", "structuredClone", "onslotchange", "EyeDropper", "URLPattern", "VideoFrame", "WritableStreamDefaultController", "SharedArrayBuffer", "CSSCounterStyleRule", "CustomStateSet", "ReadableStreamDefaultController", "XMLDocument.prototype.hasStorageAccess", "CryptoKey", "SubmitEvent", "MediaMetadata", "VideoPlaybackQuality", "ReadableStreamDefaultReader", "UserActivation", "FragmentDirective", "WebKitMediaKeyError", "RTCRtpTransceiver.prototype.stop", "Scheduling", "EventCounts", "VideoTrackList", "SourceBuffer", "RTCError", "FontFaceSet", "CSSCharsetRule", "MediaDeviceInfo", "RTCPeerConnectionIceErrorEvent", "RTCSctpTransport", "MediaSessionCoordinator", "XULPopupElement", "MediaSourceHandle", "RTCEncodedAudioFrame", "__REACT_DEVTOOLS_GLOBAL_HOOK__", "ShadowRealm", "HTMLSlotElement", "DetachedViewControlEvent", "GeolocationPosition", "SiteBoundCredential", "MediaSource", "WebTransport", "GPUSupportedLimits", "ToggleEvent"];
+const BCHK_FOUND = "52738db37a1ea50137e79e8181193ac872cd325ba5cacfbe7aab5b36b9c9879e7c0018dbd31a1832a8dc6528387b67451719dcd8b784a518904e3f07c69b9d30";
+const BCHK_ABSENT = "3829ae9642df0d791e41d2159da28bd18d056afadf1bd70fc9222a473eaf58e860ff950e7bf35b66e4aa90b156c80c96913dbd9c23c7262e4adbc3ddd77ff263";
+const PRESENT_APIS = new Set(["webkitRTCPeerConnection", "webkitRequestAnimationFrame", "chrome.runtime", "console.context", "SVGAnimationElement", "PasswordCredential", "ViewTransition", "MathMLElement", "WebKitCSSMatrix", "SVGTextPositioningElement", "XMLHttpRequestEventTarget", "TextDecoderStream", "WritableStream", "TransformStream", "TextTrackCue", "WeakRef", "VisualViewport", "StyleSheet", "RTCDtlsTransport", "Atomics", "StaticRange", "UIEvent", "SVGGeometryElement", "RTCDataChannel", "AbortController", "onanimationcancel", "IIRFilterNode", "RTCStatsReport", "MediaStreamTrack", "CropTarget", "BatteryManager", "LaunchQueue", "CSSFontPaletteValuesRule", "PushSubscriptionOptions", "RTCTrackEvent", "ServiceWorkerContainer", "WeakSet", "SVGFEDropShadowElement", "SharedWorker", "AudioSinkInfo", "Notification.prototype.image", "ContentVisibilityAutoStateChangeEvent", "PerformanceResourceTiming.prototype.renderBlockingStatus", "console.createTask", "PerformanceServerTiming", "structuredClone", "onslotchange", "EyeDropper", "URLPattern", "VideoFrame", "WritableStreamDefaultController", "CSSCounterStyleRule", "CustomStateSet", "ReadableStreamDefaultController", "XMLDocument.prototype.hasStorageAccess", "CryptoKey", "SubmitEvent", "MediaMetadata", "VideoPlaybackQuality", "ReadableStreamDefaultReader", "UserActivation", "FragmentDirective", "RTCRtpTransceiver.prototype.stop", "Scheduling", "EventCounts", "SourceBuffer", "RTCError", "MediaDeviceInfo", "RTCPeerConnectionIceErrorEvent", "RTCSctpTransport", "MediaSourceHandle", "RTCEncodedAudioFrame", "HTMLSlotElement", "GeolocationPosition", "MediaSource", "WebTransport", "GPUSupportedLimits", "ToggleEvent"]);
+const PROFILE: Record<string, any> = {
+	ua: DATADOME_UA,
+	pf: "Win32",
+	hc: 8,
+	dvm: 8,
+	mob: false,
+	ts_mtp: 0,
+	wbd: false,
+	lg: "en-US",
+	lgs: '["en-US","en"]',
+	vnd: "Google Inc.",
+	bid: "NA",
+	glvd: "Google Inc. (NVIDIA)",
+	glrd: "ANGLE (NVIDIA, NVIDIA GeForce RTX 3070 (0x00002484) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+	rs_w: 1920,
+	rs_h: 1080,
+	rs_cd: 24,
+	ars_w: 1920,
+	ars_h: 1040,
+	br_oh: 1040,
+	br_ow: 1920,
+	br_w: 1920,
+	br_h: 929,
+	br_iw: 1920,
+	br_ih: 929,
+	pr: 1,
+	cg_w: 1920,
+	cg_h: 0,
+	sg_w: 0,
+	sg_h: 48,
+	so: "landscape-primary",
+	plu: "PDF Viewer,Chrome PDF Viewer,Chromium PDF Viewer,Microsoft Edge PDF Viewer,WebKit built-in PDF",
+	plg: 5,
+	plgne: true,
+	plgre: true,
+	plgof: false,
+	plggt: false,
+	plgod: false,
+	mmt: "application/pdf,text/pdf",
+	med: "defined",
+	tz: -60,
+	k_lyts: 48,
+	k_lytk: "qwertyuiopasdfghjklzxcvbnm1234567890-=[];'#,./\\` ",
+	nhi: "x86,64,false,,Windows,14.0.0,157.0.0.0,false",
+	eva: 40,
+	cokys: ",loadTimes,csi,app,runtime",
+	stqe: 10737418240,
+	stqu: 0,
+	cssS: "4.93,13.26,9.01,0.22,4.57,2.12,14.38,6.39,7.07",
+	css0: "33, 4, 4",
+	css1: "0.218751, 0.0134708, -0.0191417, 0.00133113, -0.160945, 4.09828, 1.04485, -0.0726597, 0.28419, -1.99897, 1.84097, -0.128023, 4.08665, -28.7452, 26.4731, -0.840966",
+	cssH: "0px",
+	csssp: "",
+	niet: "4g",
+	nid: 10,
+	nisd: false,
+};
+const VIDEO_CODECS: Record<string, any> = {
+	vco: "",
+	vcots: false,
+	vch: "probably",
+	vchts: true,
+	vcw: "probably",
+	vcwts: true,
+	vc3: "maybe",
+	vc3ts: false,
+	vcmp: "",
+	vcmpts: false,
+	vc1: "probably",
+	vc1ts: true,
+	vcmk: "maybe",
+	vcmkuts: false,
+	vcq: "",
+	vcqts: false,
+};
+const AUDIO_CODECS: Record<string, any> = {
+	aco: "probably",
+	acots: false,
+	acmp: "probably",
+	acmpts: true,
+	acmpu: "maybe",
+	acmputs: false,
+	acw: "probably",
+	acwts: false,
+	acma: "maybe",
+	acmats: false,
+	acaa: "probably",
+	acaats: true,
+	ac3: "",
+	ac3ts: false,
+	acf: "probably",
+	acfts: false,
+	acmp4: "maybe",
+	acmp4ts: false,
+	acmp3: "probably",
+	acmp3ts: false,
+	acwm: "maybe",
+	acwmts: false,
+};
+const FEATURES: Record<string, any> = {
+	pro_t: true,
+	wglo: true,
+	prso: true,
+	wbst: true,
+	psn: true,
+	edp: true,
+	addt: true,
+	wsdc: true,
+	ccsr: true,
+	nuad: true,
+	bcda: false,
+	idn: true,
+	capi: false,
+	svde: false,
+	vpbq: true,
+};
+const BOT_CHECKS: Record<string, any> = {
+	awe: false,
+	phe: false,
+	dat: false,
+	nm: false,
+	geb: false,
+	sqt: false,
+	spwn: false,
+	emt: false,
+};
+const g = globalThis as any;
+const cookies: Map<string, string> = g.__vgjr_datadome_cookies || (g.__vgjr_datadome_cookies = new Map<string, string>());
+const inflight: Map<string, Promise<string | null>> = g.__vgjr_datadome_inflight || (g.__vgjr_datadome_inflight = new Map<string, Promise<string | null>>());
+
+let qqSessionCache: { cookie: string; guid: string; exp: number } | null = null;
+let qqSessionInflight: Promise<{ cookie: string; guid: string }> | null = null;
+
+const getJSDOM = () => (JSDOMCtor ??= requireModule("jsdom").JSDOM);
 export function setKeyTidal(val: string | undefined) {
 	keytidal = val;
 }
-
 /** Join raw Set-Cookie string(s) into a Cookie header value (name=value pairs only). */
 export function normalizeCookies(cookies: string | string[] | undefined | null): string {
 	if (!cookies) return "";
@@ -34,7 +243,6 @@ export function normalizeCookies(cookies: string | string[] | undefined | null):
 		.filter(Boolean)
 		.join("; ");
 }
-
 export async function youtubeVisitorKey(): Promise<{
 	visitor_data: string;
 	cookie: string;
@@ -63,7 +271,6 @@ export async function youtubeVisitorKey(): Promise<{
 		return null;
 	}
 }
-
 export const googleAuthKey = async function googleAuthKey() {
 	try {
 		const res = await fetch(`https://cse.google.com/cse.js?hpg=1&cx=${process.env.GOOG_CX}`, {
@@ -79,7 +286,6 @@ export const googleAuthKey = async function googleAuthKey() {
 		return undefined;
 	}
 };
-
 export const giphyKey = async function giphyKey() {
 	try {
 		const res = await fetch("https://giphy.com/", {
@@ -111,7 +317,6 @@ export const giphyKey = async function giphyKey() {
 		return undefined;
 	}
 };
-
 export const flickrKey = async function flickrKey() {
 	try {
 		const res = await fetch("https://flickr.com/photos/", {
@@ -128,7 +333,6 @@ export const flickrKey = async function flickrKey() {
 		return undefined;
 	}
 };
-
 export const soundcloudKey = async function soundcloudKey() {
 	try {
 		const res = await fetch("https://m.soundcloud.com", {
@@ -144,7 +348,6 @@ export const soundcloudKey = async function soundcloudKey() {
 		return undefined;
 	}
 };
-
 export const spotifyKey = async function spotifyKey(): Promise<string | undefined> {
 	const decodeSecret = (bytes: number[], offset = 33, addend = 9): Buffer => Buffer.from(Array.from(bytes, (value, i) => value ^ ((i % offset) + addend)).join(""), "utf8");
 
@@ -206,7 +409,6 @@ export const spotifyKey = async function spotifyKey(): Promise<string | undefine
 		return undefined;
 	}
 };
-
 export const spotifyKeyToken = async function spotifyKeyToken() {
 	const clientId = {
 		web_player: "d8a5ed958d274c2e8ee717e6a4b0971d",
@@ -241,24 +443,15 @@ export const spotifyKeyToken = async function spotifyKeyToken() {
 		return undefined;
 	}
 };
-
-const CONSUMER_KEY_MACK = "audiomack-web";
-const CONSUMER_SECRET_MACK = "bd8a07e9f23fbe9d808646b730f89b8e";
-const STRICT_URI_RE = /[!'()*]/g;
-
-type OAuthParamValue = string | number | boolean;
-
 function strictEncodeURIComponent(value: OAuthParamValue): string {
 	return encodeURIComponent(String(value)).replace(STRICT_URI_RE, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
 }
-
 function buildParamString(params: Record<string, OAuthParamValue>): string {
 	return Object.keys(params)
 		.sort()
 		.map((key) => `${strictEncodeURIComponent(key)}=${strictEncodeURIComponent(params[key] ?? "")}`)
 		.join("&");
 }
-
 export const mackOauth = async function mackOauth(method: string, url: string, additionalParams: Record<string, OAuthParamValue> = {}): Promise<{ signature: string; params: Record<string, OAuthParamValue> }> {
 	const params: Record<string, OAuthParamValue> = {
 		...additionalParams,
@@ -276,7 +469,6 @@ export const mackOauth = async function mackOauth(method: string, url: string, a
 
 	return { signature, params };
 };
-
 export const tidalKeysToken = async function tidalKeysToken(_refresh: boolean = false) {
 	// Default token only: mint with the built-in client id. (Embed-bundle
 	// scraping removed - TIDAL no longer ships X-Tidal-Token in the bundle.)
@@ -316,7 +508,6 @@ export const tidalKeysToken = async function tidalKeysToken(_refresh: boolean = 
 		return undefined;
 	}
 };
-
 export const deezerKeys = async function deezerKeys() {
 	try {
 		const rest = await fetch("https://auth.deezer.com/login/anonymous?jo=p&rto=p", {
@@ -331,7 +522,6 @@ export const deezerKeys = async function deezerKeys() {
 		return undefined;
 	}
 };
-
 export const imgurKey = async function imgurKey() {
 	try {
 		const req = await fetch("https://imgur.com", {
@@ -349,7 +539,6 @@ export const imgurKey = async function imgurKey() {
 		console.error("Imgur Key Error:", e);
 	}
 };
-
 export const crunchyKey = async function crunchyKey() {
 	try {
 		const req = await fetch(atob("aHR0cHM6Ly93d3cuY3J1bmNoeXJvbGwuY29tL2F1dGgvdjEvdG9rZW4="), {
@@ -371,7 +560,6 @@ export const crunchyKey = async function crunchyKey() {
 		console.error(e);
 	}
 };
-
 export const saweriaBuildKey = async function saweriaBuildKey(): Promise<string | undefined> {
 	const mainRes = await fetch("https://saweria.co", {
 		headers: commonHeaders,
@@ -381,7 +569,6 @@ export const saweriaBuildKey = async function saweriaBuildKey(): Promise<string 
 	const mainText = await mainRes.text();
 	return mainText.split('"buildId":"')[1]?.split('"')[0];
 };
-
 export const instagramSession = async function instagramSession(): Promise<{
 	cookie: string;
 	lsd: string | null;
@@ -406,12 +593,10 @@ export const instagramSession = async function instagramSession(): Promise<{
 		return null;
 	}
 };
-
 export const instagramKey = async function instagramKey(): Promise<string | null> {
 	const session = await instagramSession();
 	return session?.cookie ?? null;
 };
-
 export const twitterKey = async function twitterKey(typeName: string) {
 	try {
 		const response = await fetch("https://x.com/go/f/i/web", {
@@ -466,7 +651,6 @@ export const twitterKey = async function twitterKey(typeName: string) {
 		console.error(e);
 	}
 };
-
 export const refreshRedditAuth = async (useSessionCookie: boolean = true): Promise<any> => {
 	try {
 		const jar = new Map<string, string>();
@@ -511,7 +695,6 @@ export const refreshRedditAuth = async (useSessionCookie: boolean = true): Promi
 		return null;
 	}
 };
-
 export const syncRedditCookies = (res: any, current: string): string => {
 	try {
 		const getAll = res?.headers?.getSetCookie;
@@ -542,7 +725,6 @@ export const syncRedditCookies = (res: any, current: string): string => {
 		return current;
 	}
 };
-
 export const refreshPinterestAuth = async (useSessionCookie: boolean = true): Promise<any> => {
 	try {
 		const jar = new Map<string, string>();
@@ -582,7 +764,6 @@ export const refreshPinterestAuth = async (useSessionCookie: boolean = true): Pr
 		return null;
 	}
 };
-
 export const syncPinterestCookies = (res: any, current: string): string => {
 	try {
 		const getAll = res?.headers?.getSetCookie;
@@ -613,7 +794,6 @@ export const syncPinterestCookies = (res: any, current: string): string => {
 		return current;
 	}
 };
-
 export async function tiktokSessions(): Promise<{
 	cookie: string;
 	device_id: string;
@@ -640,7 +820,6 @@ export async function tiktokSessions(): Promise<{
 		return null;
 	}
 }
-
 export const devianKey = async function devianKey(): Promise<{
 	cookie: string;
 	csrfToken: string;
@@ -718,9 +897,6 @@ export const devianKey = async function devianKey(): Promise<{
 		return null;
 	}
 };
-
-const magnificChromeUA = userAgentChrome;
-
 const mergeCookieJar = (base: string, setCookies: string[]): string => {
 	const jar = new Map<string, string>();
 	for (const c of base.split(";")) {
@@ -733,7 +909,6 @@ const mergeCookieJar = (base: string, setCookies: string[]): string => {
 	}
 	return [...jar].map(([k, v]) => `${k}=${v}`).join("; ");
 };
-
 // Akamai interstitial PoW: POST {"bm-verify": token, pow} to /_sec/verify?provider=interstitial; returns merged jar or null.
 export const solveMagnificPow = async (challengeHtml: string, cookies: string, verifyOrigin: string): Promise<string | null> => {
 	try {
@@ -762,7 +937,6 @@ export const solveMagnificPow = async (challengeHtml: string, cookies: string, v
 		return null;
 	}
 };
-
 // Fetch challenge HTML from the interstitial URL; returns html plus cookies merged over the jar.
 export const fetchMagnificChallenge = async (cookies: string): Promise<{ html: string; cookies: string } | null> => {
 	try {
@@ -782,7 +956,6 @@ export const fetchMagnificChallenge = async (cookies: string): Promise<{ html: s
 		return null;
 	}
 };
-
 export const magnificKey = async function magnificKey(): Promise<{
 	buildId: string;
 	cookies: string;
@@ -882,10 +1055,6 @@ export const magnificKey = async function magnificKey(): Promise<{
 		return null;
 	}
 };
-
-let qrb_8lw: string | null = null;
-let tum_1ph = 0;
-
 const aef_4iy = async (): Promise<string | null> => {
 	try {
 		// Sometimes unsplash redirect multiple times
@@ -931,7 +1100,6 @@ const aef_4iy = async (): Promise<string | null> => {
 		return null;
 	}
 };
-
 export const qcq_6uj = async (): Promise<string | null> => {
 	if (qrb_8lw && tum_1ph > Date.now()) return qrb_8lw;
 	const c = await aef_4iy();
@@ -941,41 +1109,6 @@ export const qcq_6uj = async (): Promise<string | null> => {
 	}
 	return c;
 };
-
-// ---- Startpage Anubis (parallel fast-PoW solver) ----
-let spc_1qw: string | null = null;
-let spe_5qw = 0;
-let spi_9qw: Promise<{
-	cookie: string;
-	reused: boolean;
-	attempts: number;
-} | null> | null = null;
-
-const SP_NONCE_CAP = 50_000_000;
-
-// Parallel SHA256(randomData + nonce) search: workers check i, i+N...; first match wins, attempts = nonce + 1.
-// Fastest loop is crypto.hash one-shot (416k vs 156k h/s) with Buffer byte-check; workers persist across solves.
-const powWorkerCode = "const{parentPort}=require('node:worker_threads');" + "const crypto=require('node:crypto');" + "const oneShot=typeof crypto.hash==='function';" + "parentPort.on('message',(job)=>{" + "const{solveId,randomData,full,half,index,stride,cap,stop}=job;" + "const flag=new Int32Array(stop);" + "let nonce=index;for(;;){" + "let d;" + "if(oneShot){d=crypto.hash('sha256',randomData+nonce,'buffer');}" + "else{d=crypto.createHash('sha256').update(randomData+nonce,'utf8').digest();}" + "let ok=true;" + "for(let b=0;b<full;b++){if(d[b]!==0){ok=false;break;}}" + "if(ok&&half&&(d[full]&240)!==0){ok=false;}" + "if(ok){parentPort.postMessage({solveId:solveId,nonce:nonce,hash:d.toString('hex')});return;}" + "nonce+=stride;" + "if((nonce&255)===0&&Atomics.load(flag,0)!==0){parentPort.postMessage({solveId:solveId,stopped:true});return;}" + "if(nonce>cap){parentPort.postMessage({solveId:solveId,exhausted:true});return;}" + "}});";
-
-let powPoolSize = 0;
-let powPool: Worker[] = [];
-let powSolveSeq = 0;
-let powActive = false;
-const powQueue: Array<() => void> = [];
-const powPending = new Map<
-	number,
-	{
-		resolve: (v: { nonce: number; hash: string } | null) => void;
-		finish: (v: { nonce: number; hash: string } | null) => void;
-		stop: Int32Array;
-		remaining: number;
-		done: boolean;
-		randomData: string;
-		difficulty: number;
-		retried: boolean;
-	}
->();
-
 const powPoolCount = (): number => {
 	if (powPoolSize) return powPoolSize;
 	try {
@@ -985,7 +1118,6 @@ const powPoolCount = (): number => {
 	}
 	return powPoolSize;
 };
-
 const powEnsurePool = () => {
 	const count = powPoolCount();
 	while (powPool.length < count) {
@@ -1001,7 +1133,6 @@ const powEnsurePool = () => {
 		}
 	}
 };
-
 const powOnMessage = (w: Worker, m: any) => {
 	if (!m || typeof m.solveId !== "number") return;
 	const state = powPending.get(m.solveId);
@@ -1013,7 +1144,6 @@ const powOnMessage = (w: Worker, m: any) => {
 	}
 	if (--state.remaining <= 0) state.finish(null);
 };
-
 const powOnWorkerDead = (w: Worker) => {
 	powPool = powPool.filter((x) => x !== w);
 	const solveId = (w as any).powSolve as number;
@@ -1033,7 +1163,6 @@ const powOnWorkerDead = (w: Worker) => {
 		state.resolve(null);
 	}
 };
-
 const powRunSolve = (randomData: string, difficulty: number, retried: boolean): Promise<{ nonce: number; hash: string } | null> => {
 	return new Promise((resolve) => {
 		powEnsurePool();
@@ -1091,7 +1220,6 @@ const powRunSolve = (randomData: string, difficulty: number, retried: boolean): 
 		}
 	});
 };
-
 // Serializes solves: busy workers can't take a second job, extras queue behind the active one.
 const jkw_4qx = (randomData: string, difficulty: number): Promise<{ nonce: number; hash: string } | null> => {
 	return new Promise((resolve) => {
@@ -1113,7 +1241,6 @@ const jkw_4qx = (randomData: string, difficulty: number): Promise<{ nonce: numbe
 		}
 	});
 };
-
 const yop_8zm = async (searchUrl: string): Promise<{ cookie: string; attempts: number } | null> => {
 	const headers = commonHeaders;
 	const jar = new Map<string, string>();
@@ -1165,7 +1292,6 @@ const yop_8zm = async (searchUrl: string): Promise<{ cookie: string; attempts: n
 		} catch {}
 	}
 };
-
 export const getStartpageAuth = async (searchUrl: string): Promise<{ cookie: string; reused: boolean; attempts: number } | null> => {
 	if (spc_1qw && spe_5qw > Date.now()) return { cookie: spc_1qw, reused: true, attempts: 0 };
 	if (spi_9qw) return spi_9qw;
@@ -1184,12 +1310,10 @@ export const getStartpageAuth = async (searchUrl: string): Promise<{ cookie: str
 		spi_9qw = null;
 	}
 };
-
 export const invalidateStartpageAuth = () => {
 	spc_1qw = null;
 	spe_5qw = 0;
 };
-
 export const shazamSession = async function shazamSession(): Promise<string | null> {
 	try {
 		const rootRes = await fetch("https://www.shazam.com/", {
@@ -1223,11 +1347,6 @@ export const shazamSession = async function shazamSession(): Promise<string | nu
 		return null;
 	}
 };
-
-const ncd_3qy = "br1aemAN9owlYRs9NnsA";
-const kjx_2ge = 12 * 3600 * 1000;
-const rmm_4wq = 30000;
-
 const sjv_2fs = () => {};
 
 class yly_4wq {
@@ -1342,7 +1461,6 @@ function lpg_2uz(href: string, doc: any, parent: any): any {
 	fc.eval = (code: string) => vm.runInContext(code, fc);
 	return fc;
 }
-
 function hla_5gn(): any {
 	const sandbox: any = { console };
 	sandbox.window = sandbox;
@@ -1383,16 +1501,6 @@ function hla_5gn(): any {
 	sandbox.eval = (code: string) => vm.runInContext(code, sandbox);
 	return sandbox;
 }
-
-interface tdw_9uf {
-	key: string;
-	bg: any;
-	expire: number;
-}
-
-let nfr_4qx: tdw_9uf | null = null;
-let uom_7gs: Promise<tdw_9uf | null> | null = null;
-
 const bgFetchAdapter: any = async (url: string, init: any) => {
 	const r: any = await (httpcloakPost as any)(url, {
 		headers: init?.headers ?? {},
@@ -1405,7 +1513,6 @@ const bgFetchAdapter: any = async (url: string, init: any) => {
 		json: async () => JSON.parse(text),
 	};
 };
-
 async function egl_1yt(): Promise<tdw_9uf | null> {
 	const ch: any = await getChallenge({
 		requestKey: ncd_3qy,
@@ -1428,7 +1535,6 @@ async function egl_1yt(): Promise<tdw_9uf | null> {
 	nfr_4qx = { key, bg, expire: Date.now() + kjx_2ge };
 	return nfr_4qx;
 }
-
 const pmp_7as = async (): Promise<tdw_9uf | null> => {
 	if (nfr_4qx && nfr_4qx.expire > Date.now()) return nfr_4qx;
 	if (!uom_7gs) {
@@ -1442,7 +1548,6 @@ const pmp_7as = async (): Promise<tdw_9uf | null> => {
 		return null;
 	}
 };
-
 export async function bat_2uw(que: string, gTa: string, cid?: string): Promise<string | null> {
 	try {
 		const st = await pmp_7as();
@@ -1455,29 +1560,13 @@ export async function bat_2uw(que: string, gTa: string, cid?: string): Promise<s
 		return null;
 	}
 }
-
 export function hwo_6qi() {
 	nfr_4qx = null;
 }
 
 void pmp_7as().catch(() => {});
 
-const SEED_O = 1789537805;
-const SEED_E = 9959949970;
-const ENCRYPT_SEED = 1809053797;
-const IV_XOR = 11027890091;
-const DEFAULT_V = 741130091;
-const DDV = "5.11.5";
-
-export const DATADOME_UA = userAgentChrome;
-
-interface Signal {
-	key: string;
-	value: any;
-}
-
 const toInt32 = (n: number): number => n | 0;
-
 function hashL(s: string): number {
 	if (!s) return SEED_O;
 	let t = 0;
@@ -1486,14 +1575,12 @@ function hashL(s: string): number {
 	}
 	return t === 0 ? SEED_O : t;
 }
-
 function xorshift32(n: number): number {
 	n = (n ^ (n << 13)) | 0;
 	n = (n ^ (n >> 17)) | 0;
 	n = (n ^ (n << 5)) | 0;
 	return n;
 }
-
 function float64ToInt32(f: number): number {
 	if (!Number.isFinite(f) || f === 0) return 0;
 	if (f >= 9223372036854775808 || f <= -9223372036854775808) return 0;
@@ -1545,7 +1632,6 @@ function wEncode(n: number): number {
 	if (n > 1) return 46 + n;
 	return 50 * n + 45;
 }
-
 export function encryptJspl(signals: Signal[], ddjskey: string, cid: string, timestampMs?: number): string {
 	const ts = timestampMs ?? Date.now();
 
@@ -1613,145 +1699,6 @@ export function encryptJspl(signals: Signal[], ddjskey: string, cid: string, tim
 	if (remainder !== 0) output = output.slice(0, output.length - (3 - remainder));
 	return output;
 }
-
-const BCHK_APIS = ["AppBannerPromptResult", "webkitRTCPeerConnection", "webkitAudioContext", "webkitRequestAnimationFrame", "chrome.runtime", "chrome.webstore", "console.context", "InputMethodContext", "SVGAnimationElement", "SVGPathSegList", "PasswordCredential", "ViewTransition", "VisualViewport.prototype.segments", "DeprecationReportBody", "MathMLElement", "opr", "CSS2Properties.prototype.colorScheme", "WebKitCSSMatrix", "SVGTextPositioningElement", "XMLHttpRequestEventTarget", "TextDecoderStream", "onloadend", "WritableStream", "TransformStream", "TextTrackCue", "WeakRef", "VisualViewport", "StyleSheet", "RTCDtlsTransport", "Atomics", "StaticRange", "UIEvent", "VideoStreamTrack", "OfflineResourceList", "SVGGeometryElement", "RTCDataChannel", "VTTRegion", "AbortController", "Controllers", "onanimationcancel", "SVGDocument", "IIRFilterNode", "RTCStatsReport", "MediaStreamTrack", "CSS2Properties.prototype.MozOsxFontSmoothing", "CropTarget", "BatteryManager", "LaunchQueue", "CSSFontPaletteValuesRule", "PushSubscriptionOptions", "DOMSettableTokenList", "RTCTrackEvent", "MozSmsMessage", "ServiceWorkerContainer", "CanvasCaptureMediaStream", "DeviceStorage", "XPathNSResolver", "SmartCardEvent", "WeakSet", "MozMobileMessageManager", "External.prototype.getHostEnvironmentValue", "WindowUtils", "XPathNamespace", "SVGFEDropShadowElement", "SharedWorker", "WorkerMessageEvent", "CSS2Properties.prototype.MozOSXFontSmoothing", "AudioSinkInfo", "Notification.prototype.image", "ContentVisibilityAutoStateChangeEvent", "PerformanceResourceTiming.prototype.renderBlockingStatus", "console.createTask", "PerformanceServerTiming", "CanvasFilter", "structuredClone", "onslotchange", "EyeDropper", "URLPattern", "VideoFrame", "WritableStreamDefaultController", "SharedArrayBuffer", "CSSCounterStyleRule", "CustomStateSet", "ReadableStreamDefaultController", "XMLDocument.prototype.hasStorageAccess", "CryptoKey", "SubmitEvent", "MediaMetadata", "VideoPlaybackQuality", "ReadableStreamDefaultReader", "UserActivation", "FragmentDirective", "WebKitMediaKeyError", "RTCRtpTransceiver.prototype.stop", "Scheduling", "EventCounts", "VideoTrackList", "SourceBuffer", "RTCError", "FontFaceSet", "CSSCharsetRule", "MediaDeviceInfo", "RTCPeerConnectionIceErrorEvent", "RTCSctpTransport", "MediaSessionCoordinator", "XULPopupElement", "MediaSourceHandle", "RTCEncodedAudioFrame", "__REACT_DEVTOOLS_GLOBAL_HOOK__", "ShadowRealm", "HTMLSlotElement", "DetachedViewControlEvent", "GeolocationPosition", "SiteBoundCredential", "MediaSource", "WebTransport", "GPUSupportedLimits", "ToggleEvent"];
-
-const BCHK_FOUND = "52738db37a1ea50137e79e8181193ac872cd325ba5cacfbe7aab5b36b9c9879e7c0018dbd31a1832a8dc6528387b67451719dcd8b784a518904e3f07c69b9d30";
-const BCHK_ABSENT = "3829ae9642df0d791e41d2159da28bd18d056afadf1bd70fc9222a473eaf58e860ff950e7bf35b66e4aa90b156c80c96913dbd9c23c7262e4adbc3ddd77ff263";
-
-const PRESENT_APIS = new Set(["webkitRTCPeerConnection", "webkitRequestAnimationFrame", "chrome.runtime", "console.context", "SVGAnimationElement", "PasswordCredential", "ViewTransition", "MathMLElement", "WebKitCSSMatrix", "SVGTextPositioningElement", "XMLHttpRequestEventTarget", "TextDecoderStream", "WritableStream", "TransformStream", "TextTrackCue", "WeakRef", "VisualViewport", "StyleSheet", "RTCDtlsTransport", "Atomics", "StaticRange", "UIEvent", "SVGGeometryElement", "RTCDataChannel", "AbortController", "onanimationcancel", "IIRFilterNode", "RTCStatsReport", "MediaStreamTrack", "CropTarget", "BatteryManager", "LaunchQueue", "CSSFontPaletteValuesRule", "PushSubscriptionOptions", "RTCTrackEvent", "ServiceWorkerContainer", "WeakSet", "SVGFEDropShadowElement", "SharedWorker", "AudioSinkInfo", "Notification.prototype.image", "ContentVisibilityAutoStateChangeEvent", "PerformanceResourceTiming.prototype.renderBlockingStatus", "console.createTask", "PerformanceServerTiming", "structuredClone", "onslotchange", "EyeDropper", "URLPattern", "VideoFrame", "WritableStreamDefaultController", "CSSCounterStyleRule", "CustomStateSet", "ReadableStreamDefaultController", "XMLDocument.prototype.hasStorageAccess", "CryptoKey", "SubmitEvent", "MediaMetadata", "VideoPlaybackQuality", "ReadableStreamDefaultReader", "UserActivation", "FragmentDirective", "RTCRtpTransceiver.prototype.stop", "Scheduling", "EventCounts", "SourceBuffer", "RTCError", "MediaDeviceInfo", "RTCPeerConnectionIceErrorEvent", "RTCSctpTransport", "MediaSourceHandle", "RTCEncodedAudioFrame", "HTMLSlotElement", "GeolocationPosition", "MediaSource", "WebTransport", "GPUSupportedLimits", "ToggleEvent"]);
-
-const PROFILE: Record<string, any> = {
-	ua: DATADOME_UA,
-	pf: "Win32",
-	hc: 8,
-	dvm: 8,
-	mob: false,
-	ts_mtp: 0,
-	wbd: false,
-	lg: "en-US",
-	lgs: '["en-US","en"]',
-	vnd: "Google Inc.",
-	bid: "NA",
-	glvd: "Google Inc. (NVIDIA)",
-	glrd: "ANGLE (NVIDIA, NVIDIA GeForce RTX 3070 (0x00002484) Direct3D11 vs_5_0 ps_5_0, D3D11)",
-	rs_w: 1920,
-	rs_h: 1080,
-	rs_cd: 24,
-	ars_w: 1920,
-	ars_h: 1040,
-	br_oh: 1040,
-	br_ow: 1920,
-	br_w: 1920,
-	br_h: 929,
-	br_iw: 1920,
-	br_ih: 929,
-	pr: 1,
-	cg_w: 1920,
-	cg_h: 0,
-	sg_w: 0,
-	sg_h: 48,
-	so: "landscape-primary",
-	plu: "PDF Viewer,Chrome PDF Viewer,Chromium PDF Viewer,Microsoft Edge PDF Viewer,WebKit built-in PDF",
-	plg: 5,
-	plgne: true,
-	plgre: true,
-	plgof: false,
-	plggt: false,
-	plgod: false,
-	mmt: "application/pdf,text/pdf",
-	med: "defined",
-	tz: -60,
-	k_lyts: 48,
-	k_lytk: "qwertyuiopasdfghjklzxcvbnm1234567890-=[];'#,./\\` ",
-	nhi: "x86,64,false,,Windows,14.0.0,157.0.0.0,false",
-	eva: 40,
-	cokys: ",loadTimes,csi,app,runtime",
-	stqe: 10737418240,
-	stqu: 0,
-	cssS: "4.93,13.26,9.01,0.22,4.57,2.12,14.38,6.39,7.07",
-	css0: "33, 4, 4",
-	css1: "0.218751, 0.0134708, -0.0191417, 0.00133113, -0.160945, 4.09828, 1.04485, -0.0726597, 0.28419, -1.99897, 1.84097, -0.128023, 4.08665, -28.7452, 26.4731, -0.840966",
-	cssH: "0px",
-	csssp: "",
-	niet: "4g",
-	nid: 10,
-	nisd: false,
-};
-
-const VIDEO_CODECS: Record<string, any> = {
-	vco: "",
-	vcots: false,
-	vch: "probably",
-	vchts: true,
-	vcw: "probably",
-	vcwts: true,
-	vc3: "maybe",
-	vc3ts: false,
-	vcmp: "",
-	vcmpts: false,
-	vc1: "probably",
-	vc1ts: true,
-	vcmk: "maybe",
-	vcmkuts: false,
-	vcq: "",
-	vcqts: false,
-};
-
-const AUDIO_CODECS: Record<string, any> = {
-	aco: "probably",
-	acots: false,
-	acmp: "probably",
-	acmpts: true,
-	acmpu: "maybe",
-	acmputs: false,
-	acw: "probably",
-	acwts: false,
-	acma: "maybe",
-	acmats: false,
-	acaa: "probably",
-	acaats: true,
-	ac3: "",
-	ac3ts: false,
-	acf: "probably",
-	acfts: false,
-	acmp4: "maybe",
-	acmp4ts: false,
-	acmp3: "probably",
-	acmp3ts: false,
-	acwm: "maybe",
-	acwmts: false,
-};
-
-const FEATURES: Record<string, any> = {
-	pro_t: true,
-	wglo: true,
-	prso: true,
-	wbst: true,
-	psn: true,
-	edp: true,
-	addt: true,
-	wsdc: true,
-	ccsr: true,
-	nuad: true,
-	bcda: false,
-	idn: true,
-	capi: false,
-	svde: false,
-	vpbq: true,
-};
-
-const BOT_CHECKS: Record<string, any> = {
-	awe: false,
-	phe: false,
-	dat: false,
-	nm: false,
-	geb: false,
-	sqt: false,
-	spwn: false,
-	emt: false,
-};
-
 function djb2Hash(s: string): number {
 	let t = 0;
 	for (let i = 0; i < s.length; i++) {
@@ -1759,7 +1706,6 @@ function djb2Hash(s: string): number {
 	}
 	return (t + 2147483648) >>> 0;
 }
-
 const rand = (n: number) => Math.floor(Math.random() * n);
 const randFloat = (min: number, max: number, prec: number) => roundFloat(min + Math.random() * (max - min), prec);
 const roundFloat = (v: number, prec: number) => {
@@ -1767,7 +1713,6 @@ const roundFloat = (v: number, prec: number) => {
 	return Math.round(v * p) / p;
 };
 const str = (v: any): string => (v === null || v === undefined ? "" : String(v));
-
 function generateNavTiming(): Record<string, any> {
 	const dns = randFloat(0, 3, 1);
 	const tcp = randFloat(0, 5, 1);
@@ -1817,7 +1762,6 @@ function generateNavTiming(): Record<string, any> {
 		nt_dc: roundFloat(domCompleteOffset, 1),
 	};
 }
-
 function generateTrrd(): number {
 	const sqrt2 = Math.sqrt(2);
 	const r1 = Math.random();
@@ -1830,7 +1774,6 @@ function generateTrrd(): number {
 	const cVal = r3 * Math.sqrt(Math.abs(1 - Math.sin(40 * r4 * (Math.PI / 90) - (100 * sqrt2 * (Math.PI / 180)) / 2) + Math.cos(3.7055555555555557) * Math.random() * Math.sin((Math.PI / 180) * 60 - ((Math.PI / 45) * 100) / 2)));
 	return Math.atan2(e, cVal);
 }
-
 function generateBchk(): string {
 	let out = "";
 	for (let i = 0; i < BCHK_APIS.length; i++) {
@@ -1838,7 +1781,6 @@ function generateBchk(): string {
 	}
 	return out;
 }
-
 function generateErrorStacks(tagsUrl: string): Record<string, any> {
 	const line = 2;
 	const colT = rand(2001) + 99000;
@@ -1853,12 +1795,10 @@ function generateErrorStacks(tagsUrl: string): Record<string, any> {
 
 	return { ccsT, ccsB, ccsH: djb2Hash(fullStack), ccsV };
 }
-
 function computeFph(): number {
 	const parts = [str(PROFILE.glrd), str(PROFILE.glvd), str(PROFILE.ua), str(PROFILE.hc), str(PROFILE.lgs), str(PROFILE.ts_mtp), str(PROFILE.pf), str(PROFILE.br_oh), str(PROFILE.br_ow), "", "", "", "", str(PROFILE.dvm)];
 	return djb2Hash(parts.join(""));
 }
-
 function computeSignalChecksums(p: Record<string, any>): {
 	sgb: string;
 	sgd: string;
@@ -1894,11 +1834,9 @@ function computeSignalChecksums(p: Record<string, any>): {
 
 	return { sgb: String(L >>> 0), sgd: String(P >>> 0), sgc: String(j >>> 0) };
 }
-
 function generateWdifpnh(): string {
 	return String(rand(2294967296) + 1000000000);
 }
-
 export function buildSignals(origin: string, ddk?: string): Signal[] {
 	const tagsUrl = ddk ? `https://js.datadome.co/tags.js?id=${ddk}` : origin + "/include/tags.js";
 	const jset = Math.floor(Date.now() / 1000);
@@ -2033,7 +1971,6 @@ export function buildSignals(origin: string, ddk?: string): Signal[] {
 
 	return order.map((key) => ({ key, value: payload[key] }));
 }
-
 export function parseChallenge(html: string): Record<string, any> | null {
 	const m = html.match(/var dd\s*=\s*(\{[^}]*\})/);
 	if (!m) return null;
@@ -2043,7 +1980,6 @@ export function parseChallenge(html: string): Record<string, any> | null {
 		return null;
 	}
 }
-
 export async function solveDatadome(pageUrl: string, challengeHtml?: string, ua: string = DATADOME_UA): Promise<string | null> {
 	try {
 		let html = challengeHtml;
@@ -2101,15 +2037,9 @@ export async function solveDatadome(pageUrl: string, challengeHtml?: string, ua:
 		return null;
 	}
 }
-
-const g = globalThis as any;
-const cookies: Map<string, string> = g.__vgjr_datadome_cookies || (g.__vgjr_datadome_cookies = new Map<string, string>());
-const inflight: Map<string, Promise<string | null>> = g.__vgjr_datadome_inflight || (g.__vgjr_datadome_inflight = new Map<string, Promise<string | null>>());
-
 function isChallenge(status: number, body: string): boolean {
 	return status === 403 || body.includes("captcha-delivery.com/i.js") || body.includes("captcha-delivery.com/c.js") || body.includes("var dd=");
 }
-
 async function fetchPage(url: string, ua: string, cookie: string | undefined, timeoutMs: number): Promise<{ status: number; text: string }> {
 	const headers: Record<string, string> = {
 		"User-Agent": ua,
@@ -2129,7 +2059,6 @@ async function fetchPage(url: string, ua: string, cookie: string | undefined, ti
 	});
 	return { status: res.status, text: await res.text() };
 }
-
 export async function fetchWithDatadome(url: string, ua: string = DATADOME_UA, timeoutMs: number = 20000): Promise<{ status: number; text: string } | null> {
 	try {
 		const host = new URL(url).host;
@@ -2154,10 +2083,6 @@ export async function fetchWithDatadome(url: string, ua: string = DATADOME_UA, t
 		return null;
 	}
 }
-
-let qqSessionCache: { cookie: string; guid: string; exp: number } | null = null;
-let qqSessionInflight: Promise<{ cookie: string; guid: string }> | null = null;
-
 const qqFreshGuid = (): string => {
 	const hex = "0123456789ABCDEF";
 	let out = "";
@@ -2165,7 +2090,6 @@ const qqFreshGuid = (): string => {
 	for (let i = 0; i < 32; i++) out += hex[rnd[i] & 15];
 	return out;
 };
-
 /** QQ Music session jar (y.qq.com cookies + stable guid), cached for an hour. */
 export const qqSession = async (): Promise<{
 	cookie: string;

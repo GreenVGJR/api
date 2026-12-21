@@ -2,7 +2,6 @@ import { type Context } from "hono";
 import { fetchWithFastlyChallenge, isFastlyBlockedPage } from "./fastlyChallenge.js";
 import { normalizeCookies, youtubeVisitorKey, googleAuthKey, giphyKey, flickrKey, flickrCookies, soundcloudKey, spotifyKey, spotifyKeyToken, mackOauth, tidalKeysToken, deezerKeys, imgurKey, crunchyKey, saweriaBuildKey, keytidal, keytidalopen, setKeyTidal, instagramSession, twitterKey, twitterObj, refreshRedditAuth, syncRedditCookies, refreshPinterestAuth, syncPinterestCookies, qqSession, tiktokSessions, devianKey, magnificKey, solveMagnificPow, fetchMagnificChallenge, qcq_6uj, shazamSession, bat_2uw, hwo_6qi, getStartpageAuth, invalidateStartpageAuth, DATADOME_UA, fetchWithDatadome } from "./authRequest.js";
 import { DISCORD_APPLICATION_INTEGRATION_TYPES, DISCORD_PERMISSIONS, PERMISSION_KEYS, DISCORD_CHANNEL_TYPES, DISCORD_STICKER_MAX_BYTES, DISCORD_STICKER_MAX_CONVERT_INPUT_BYTES, DISCORD_STICKER_MIME_TO_EXT, DISCORD_STICKER_CONVERT_MIME_TO_PNG, DISCORD_STICKER_CONVERT_EXT_TO_PNG, DISCORD_STICKER_EXT_TO_MIME, DISCORD_AUTOMOD_TRIGGER_TYPES, DISCORD_AUTOMOD_EVENT_TYPES, DISCORD_AUTOMOD_ACTION_TYPES, DISCORD_AUTOMOD_PRESET_TYPES, GOOGLE_TTS_REGION, resolveFlags, resolveApplicationFlags, listcodes } from "./types/index.js";
-
 import { browserRequest } from "./browserRequest.js";
 import { userAgent, userAgentChrome, userAgent_mobile, discordUserAgent, commonHeaders } from "./types/headers.js";
 import { googleTrustJar, googleTrustIsFresh, mergeGoogleTrust, mergeGoogleTrustCookies, refreshGoogleTrust } from "./googleTrust.js";
@@ -13,7 +12,6 @@ import signTikTok, { solveTiktokWAF } from "./tiktok_signature/index.mjs";
 import { encrypt as webGnarlyEncrypt } from "./tiktok_signature/web_gnarly.mjs";
 // @ts-expect-error no types
 import { encrypt as webDynosaurEncrypt } from "./tiktok_signature/web_dynosaur.mjs";
-
 import { encodeVisitorData, decodeVisitorData } from "./youtubeProto.js";
 import { getChallenge, BotGuardClient } from "bgutils-js/botguard";
 import { createColdStartToken, WebPoMinter } from "bgutils-js/webpo";
@@ -24,14 +22,11 @@ import { Buffer } from "buffer";
 import type { ChatTurn } from "./cfPlayground.js";
 import emojibaseData from "emojibase-data/en/data.json" with { type: "json" };
 import emojibaseGroups from "emojibase-data/meta/groups.json" with { type: "json" };
-
 declare global {
 	interface Response {
 		json(): Promise<any>;
 	}
 }
-
-const getRandomInt = (min: number, max: number) => Math.floor(Math.random() * (max - min + 1)) + min;
 
 let pinterestCookies = "";
 
@@ -41,6 +36,7 @@ type DiscordPresenceClientEntry = {
 	active: number;
 	timer: ReturnType<typeof setTimeout> | null;
 };
+
 const discordPresenceClients = new Map<string, DiscordPresenceClientEntry>();
 const DISCORD_PRESENCE_IDLE_MS = 30_000;
 
@@ -50,13 +46,6 @@ export let keyYoutubeVisitor: {
 	client_version: string;
 	platform_type: string;
 } | null = null;
-
-export const getYoutubeVisitorKey = async () => {
-	if (!keyYoutubeVisitor) {
-		keyYoutubeVisitor = await youtubeVisitorKey();
-	}
-	return keyYoutubeVisitor;
-};
 let poTokenCache: { po_token: string; visitor_data: string } | null = null;
 let poTokenInFlight: Promise<{
 	po_token: string;
@@ -72,9 +61,429 @@ let bgInitPromise: Promise<void> | null = null;
 let bgRefreshPromise: Promise<void> | null = null;
 let bgVisitorData: string | null = null;
 let bgIntegrityExp = 0;
-const CAPTION_POT_TTL_FALLBACK = 30 * 60 * 1000;
 
+const CAPTION_POT_TTL_FALLBACK = 30 * 60 * 1000;
 const captionPoTokenCache = new Map<string, { token: string; exp: number }>();
+const TIKTOK_WEB_UA = userAgentChrome;
+const TIKTOK_WEB_UA_VERSION = TIKTOK_WEB_UA.replace("Mozilla/", "");
+const TIKTOK_WEB_SEARCH_CODE = '{"tiktok":{"client_params_x":{"search_engine":{"ies_mt_user_live_video_card_use_libra":1,"mt_search_general_user_live_card":1}},"search_server":{}}}';
+const TIKTOK_WEB_SIGN_OPTS = {
+	ubcode: 14,
+	canvas: 411533585,
+	version: "5.3.2",
+	scm_version: "1.0.0.417",
+	total_reqs: 6,
+	enc_reqs: 1,
+	envcode: 1,
+	field_53: "www.tiktok.com/search",
+};
+const HTTP_URL_RE = /^https?:\/\//;
+const WS_COLLAPSE_RE = /\s+/g;
+const PROTO_REL_RE = /^\/\//;
+const SHORTS_URL_RE = /^\/shorts/;
+const MUSIC_EXPLICIT_RE = /^MUSIC_EXPLICIT/;
+const MUSIC_ARTIST_PAGE_RE = /^MUSIC_PAGE_TYPE_ARTIST/;
+const MPRE_ID_RE = /^MPRE/;
+const GOOGLE_URLQ_RE = /^\/url\?/;
+const TAG_STRIP_RE = /<[^>]*>/g;
+// Discord fetch wrapper with per-bucket and global rate limiting
+const discordRateLimitBuckets = new Map<string, { limit: number; remaining: number; resetAfter: number; resetAt: number }>();
+
+let discordGlobalReqCount = 0;
+let discordGlobalReqReset = Date.now() + 1000;
+
+const discordGlobalQueue: (() => void)[] = [];
+const YOUTUBE_JSON_MAX_RETRIES = 10;
+const YOUTUBE_JSON_RETRY_DELAY_MS = 1000;
+
+type YoutubeFetchResult<T> = { ok: true; data: T } | { ok: false };
+
+const YT_INITIAL_RE = /ytInitialData\s*=\s*\{/;
+
+let keysc: string | undefined;
+let keysp: string | undefined;
+let keysptoken: string | undefined;
+let keyflickr: string | undefined;
+let keybearer: string | undefined;
+let keydeezer: string | undefined;
+let keyimgur: string | undefined;
+let keygiphy: string | undefined;
+let keycrunchy: string | undefined;
+let keytumblr: string | undefined = process.env.TUMBLR;
+let keydevian: { cookie: string; csrfToken: string } | null;
+let keyInstagram: {
+	cookie: string;
+	lsd: string | null;
+	csrf: string | null;
+	app_id: string | null;
+} | null = null;
+let saweriaBuildId: string | undefined;
+let twitterAuth: string | undefined = "AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA";
+let redditCookies: string = "";
+let tiktokSessionKeys: any = {};
+let tiktokWafCookie: string = "";
+let unsplashClientHash: string = "f048c76212df482c67befc2ffebd9b96941f7bce32";
+let unsplashWafCookie: string = "";
+let shazamCfCookie: string | null = "";
+let magnificBuildId: string | null = "";
+let magnificCookies: string = "";
+let driftCookies: string | null = null;
+let gunsCookies: string | null = null;
+let rageCookies: string | null = null;
+let emojiDataCache: EmojiDatabase | null = null;
+let emojiLoadPromise: Promise<EmojiDatabase | null> | null = null;
+let playStoreBootstrap: {
+	fSid: string;
+	bl: string;
+	x: string;
+	expire: number;
+} | null = null;
+let nagerCountriesCache: any[] | null = null;
+let nagerCountriesPromise: Promise<any[] | null> | null = null;
+let googleTtsWiz: {
+	fSid: string;
+	bl: string;
+	at: string | null;
+	expire: number;
+} | null = null;
+let googleTtsCookies: string | null = null;
+
+// Akamai PoW-challenges magnific bursts: pace hits, dedupe/cache briefly, single-flight key refreshes.
+const MAGNIFIC_MIN_GAP_MS = 1000;
+const MAGNIFIC_CACHE_TTL_MS = 60_000;
+const magnificCache = new Map<string, { exp: number; data: any }>();
+const magnificInflight = new Map<string, Promise<any>>();
+
+let magnificGate: Promise<void> = Promise.resolve();
+let magnificLastHit = 0;
+let magnificKeyInflight: Promise<{
+	buildId: string;
+	cookies: string;
+} | null> | null = null;
+
+type DiscordListCacheValue = { status: number; statusText: string; data: any };
+type DiscordListCacheEntry = {
+	expiresAt: number;
+	value: DiscordListCacheValue;
+};
+
+const DISCORD_LIST_CACHE_TTL = 5 * 60 * 1000;
+
+let discordObj: Record<string, DiscordListCacheEntry> = {};
+let discordListCacheFetches: Record<string, Promise<DiscordListCacheValue> | undefined> = {};
+let discordListMemberPartialObj: Record<string, DiscordListCacheEntry | undefined> = {};
+let discordListMemberFetches: Record<string, Promise<void> | undefined> = {};
+let konaSummary: any;
+let googleImgSpAuth: any = {};
+let flickrCloakSessionRef: any = null;
+// api.flickr.com answers 502 (text/html) unless the request carries the
+// xb/ccc cookies set by flickr.com - prime the session jar from the
+// homepage first (re-primed once if an early attempt still fails).
+let flickrCookieJar = "";
+
+const tiktokWebSearchCloak = new HttpcloakSession({
+	preset: HttpcloakPreset.CHROME_LATEST_WINDOWS,
+	httpVersion: "h2",
+	timeout: 30,
+});
+const QQ_MUSICU = "https://u.y.qq.com/cgi-bin/musicu.fcg";
+const CONVO_KEY = new Bun.CryptoHasher("sha256").update("conversation").digest();
+const GEMINI_RETRY_COOLDOWN_MS = 1000;
+
+let geminiWiz: {
+	fSid: string;
+	bl: string;
+	at: string | null;
+	expire: number;
+} | null = null;
+let geminiCookies: string | null = null;
+
+const geminiClientUuid = crypto.randomUUID().toUpperCase();
+
+let geminiReqId = 0;
+
+// Non-English (primarily Indonesian) language-name aliases -> code.
+const langNameAliases: Record<string, string> = {
+	inggris: "en",
+	spanyol: "es",
+	prancis: "fr",
+	jerman: "de",
+	italia: "it",
+	portugis: "pt-BR",
+	belanda: "nl",
+	rusia: "ru",
+	jepang: "ja",
+	korea: "ko",
+	cina: "zh-CN",
+	tionghoa: "zh-CN",
+	mandarin: "zh-CN",
+	arab: "ar",
+	turki: "tr",
+	hindi: "hi",
+	indonesia: "id",
+	melayu: "ms",
+	thailand: "th",
+	vietnam: "vi",
+	polandia: "pl",
+	ukraina: "uk",
+	yunani: "el",
+	ibrani: "he",
+	filipina: "fil",
+	swedia: "sv",
+	norwegia: "no",
+	denmark: "da",
+	finlandia: "fi",
+};
+
+let idLangNameCache: Map<string, string> | null = null;
+
+const YT_BOT_CHECK_RE = /sign in to confirm you(?:'|&#39;|’)?re not a bot/i;
+
+export type SoundcloudStreamCandidate = {
+	protocol: string;
+	mimeType?: string;
+	url: string;
+};
+
+const REDDIT_SEARCH_MARK = 'data-testid="search-sdui-post"';
+const REDDIT_CTX_RE = /data-faceplate-tracking-context="([^"]+)"/g;
+const REDDIT_TITLE_RE = /<a data-testid="post-title" href="([^"]+)"/;
+const REDDIT_VOTES_RE = /<faceplate-number number="([^"]+)"[^>]*><\/faceplate-number> votes/;
+const REDDIT_COMMENTS_RE = /<faceplate-number number="([^"]+)"[^>]*><\/faceplate-number> comments/;
+const REDDIT_TIME_RE = /<faceplate-timeago[^>]*ts="([^"]+)"/;
+const REDDIT_THUMB_RE = /<(?:img|faceplate-img)[^>]*data-testid="search_post_thumbnail"[^>]*src="([^"]+)"/;
+const REDDIT_THUMB_CDN_RE = /<(?:img|faceplate-img)[^>]*src="(https:\/\/(?:preview\.redd\.it|external-preview\.redd\.it|i\.redd\.it|b\.thumbs\.redditmedia\.com)[^"]*)"/;
+const REDDIT_LISTING_TAG_RE = /<shreddit-post\b([^>]*)>/g;
+const REDDIT_LISTING_ATTR_RE = /([\w-]+)(?:="([^"]*)")?/g;
+const REDDIT_LISTING_ID_RE = /^t[135]_[a-z0-9]+$/;
+const REDDIT_SUB_PREFIX_RE = /^r\/(.+)$/;
+const REDDIT_NUM_RE = /^[+-]?\d+(\.\d+)?$/;
+const REDDIT_ATTR_RE = /([\w-]+)(?:="([^"]*)")?/g;
+const REDDIT_IMG_URL_RE = /https?:\/\/[^\s"'<>]+/g;
+
+let redgifsToken = "";
+let redgifsTokenExpiry = 0;
+
+// ── Google Lens (web) reverse image search ───────────────────────────────────
+
+const LENS_MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+const LENS_DOWNLOAD_TIMEOUT = 20000;
+const lensJar = googleTrustJar;
+const LENS_QUERY_IMG_RE = /<img\b[^>]*\bsrc="([^"]*)"[^>]*>/g;
+const LENS_IMG_URL_RE = /^https:\/\/lens\.usercontent\.google\.com\/image\?/;
+const LENS_GOTO_RE = /<a\b[^>]*\bhref="\/goto\?url=([A-Za-z0-9_-]+)"[^>]*>([\s\S]*?)<\/a>/g;
+const stickerCache = new Map<string, any>();
+
+type DiscordCreateStickerPayload = {
+	url: string;
+	name: string;
+	description?: string;
+	tags?: string;
+	reason?: string;
+};
+
+const googleWebUA = userAgentChrome;
+const googleWebJar = googleTrustJar;
+const GOOGLE_BOX_RE = /<div[^>]*class="[^"]*\byuRUbf\b[^"]*"[^>]*>/g;
+const GOOGLE_HREF_RE = /<a[^>]*\bhref="([^"]+)"[^>]*>/;
+const GOOGLE_H3_RE = /<h3[^>]*>([\s\S]*?)<\/h3>/;
+const GOOGLE_ANCHOR_TEXT_RE = /<a[^>]*>([\s\S]*?)<\/a>/;
+const GOOGLE_SITE_RE = /<span[^>]*class="[^"]*\bVuuXrf\b[^"]*"[^>]*>([\s\S]*?)<\/span>/;
+const GOOGLE_SNIPPET_RE = /<div[^>]*class="[^"]*\bVwiC3b\b[^"]*"[^>]*>([\s\S]*?)<\/div>/;
+const GOOGLE_CITE_RE = /<cite[^>]*>([\s\S]*?)<\/cite>/;
+const GOOGLE_CITE_SEG_RE = /^[A-Za-z0-9\-_~.+%@$,;=!*'()]+$/;
+const GOOGLE_GOTO_RE = /^\/goto\?url=/;
+const GOOGLE_GOTO_HREF_RE = /<a[^>]*\bhref="(\/goto\?[^"]*)"/;
+const GOOGLE_DEFERRED_TBN_RE = /https:\/\/encrypted-tbn\d+\.gstatic\.com\/images\?q(?:=|\\u003d)tbn:[^"]+/;
+const GOOGLE_JSDATA_RE = /jsdata="[^"]*;[^;]*;([^;\s"]+)/;
+
+type GoogleImageMeta = {
+	originalUrl?: string;
+	pageTitle?: string;
+	siteName?: string;
+	domain?: string;
+	pageUrl?: string;
+	language?: string;
+	aboutImageUrl?: string;
+	imageSize?: string;
+};
+
+const GOOGLE_CARD_RE = /<div[^>]*\bjsname="PNoEC"[^>]*>/g;
+const GOOGLE_ATTR_RE = /(\w[\w-]*)="([^"]*)"/g;
+const GOOGLE_IMG_ENTRY_RE = /"([A-Za-z0-9_-]{10,})":\[(1,\[)?0,/g;
+const GOOGLE_SITE_SPAN_RE = /VYhLad[^>]*><span>([^<]*)</;
+const GOOGLE_IMAGE_HOST_RE = /^https?:\/\/(?:encrypted-tbn\d*\.gstatic\.com|.*\.googleusercontent\.com|.*\.ggpht\.com)/i;
+const parGoogle = "&authuser=0&hl=en&gl=US&safeui=off&noredirect=1";
+// Chrome-fingerprint client: queries Google with solved cookies after bridge.
+const googleWebCloak = new HttpcloakSession({
+	preset: HttpcloakPreset.CHROME_LATEST_WINDOWS,
+	httpVersion: "h2",
+	timeout: 30,
+});
+const GOOGLE_WEB_CLOAK_CONCURRENCY = 3;
+
+let googleWebCloakActive = 0;
+
+const googleWebCloakQueue: Array<() => void> = [];
+
+let googleWebSolveInflight: Promise<any | null> | null = null;
+
+// ─── Yahoo search (web + image) ───────────────────────────────────────────────
+
+const YAHOO_WEB_RESULTS_RE = /<div class="dd[^"]*\balgo-sr\b[^"]*"[^>]*>/g;
+const YAHOO_IMAGE_TILE_RE = /<li class="[^"]*\btile\b[^"]*"[^>]*>/g;
+
+// Shared Firefox session; responses refresh the jar so YBV sticks.
+let yahooCloakSessionRef: any = null;
+
+const YAHOO_CLOAK_CONCURRENCY = 3;
+
+let yahooCloakActive = 0;
+
+const yahooCloakQueue: Array<() => void> = [];
+// ──── Bing image search (web SERP, raw results) ────
+
+const BING_IMAGE_IUSC_TAG_RE = /<a\b[^>]*\bclass="iusc"[^>]*>/g;
+const BING_IMAGE_M_ATTR_RE = /\bm="([^"]*)"/;
+
+// Shared Chrome session; warmup visits the homepage so the jar carries real
+// Bing cookies (_EDGE_S, MUID, ...) on every image search.
+let bingCloakSessionRef: any = null;
+
+const BING_CLOAK_CONCURRENCY = 3;
+
+let bingCloakActive = 0;
+
+const bingCloakQueue: Array<() => void> = [];
+
+// ──── Brave image search (web SERP, raw results) ────
+// Brave ships the full result set in its SvelteKit hydration payload: a
+// kit.start(...) script whose data array holds JS-object nodes, sometimes
+// IIFE-compressed ((function(a,b){return {...}})(...)). Results are returned
+// raw like bingImageSearch. Plain fetch gets a 429 shell here, so this goes
+// through the shared Chrome httpcloak session like Bing.
+
+let braveCloakSessionRef: any = null;
+
+const BRAVE_CLOAK_CONCURRENCY = 3;
+
+let braveCloakActive = 0;
+
+const braveCloakQueue: Array<() => void> = [];
+const BRAVE_IIFE_FN_RE = /\(function\s*\(([^)]*)\)\s*\{\s*return\s*/;
+const BRAVE_IIFE_ARROW_RE = /\(\(([^)]*)\)\s*=>\s*\(/;
+
+// ──── Emoji Lookup ────
+
+type EmojiDatabase = {
+	knownSupportedEmoji: string[];
+	data: Record<string, any>;
+	combinations: Record<string, any>;
+};
+
+const EMOJI_SOURCE_URL = "https://emojikitchen.dev/metadata.json";
+export const warmupEmojiData = loadEmojiData;
+const MAX_TTS_CHUNK = 100;
+const STARTPAGE_BASE = "https://us.startpage.com";
+const SP_SCRIPT_RE = /<script[^>]*>([\s\S]*?)<\/script>/gi;
+export const DUCK_MODEL = "gpt-6-luna";
+const DUCK_UA = commonHeaders["User-Agent"];
+const DUCK_ORIGIN = "https://duck.ai";
+const DUCK_FAIL = "Upstream failed, Duck.ai might block this request";
+const DUCK_RATE_LIMIT = "Duck.ai rate limit reached, try again later";
+
+let DUCK_STACK = "";
+let DUCK_FE_VERSION = "";
+let duckStackExpire = 0;
+
+const DUCK_MAX_MS = 90000;
+const DUCK_IDLE_MS = 30000;
+const DUCK_COOLDOWN_MS = 60000;
+const DUCK_MIN_GAP_MS = 1500;
+
+let duckNext: string | null = null;
+let duckCooldownUntil = 0;
+let duckCookie = "";
+let duckCookieExpire = 0;
+let duckChain: Promise<unknown> = Promise.resolve();
+let duckLastAt = 0;
+
+export type DuckResult = {
+	_warning: string;
+	model: string;
+	conversation: string;
+	response: string;
+	reasoning: string;
+	data: { webSearch: any[] };
+};
+export type DuckImagePartial = {
+	buffer: Buffer;
+	format: string;
+	mime: string;
+	width?: number;
+	height?: number;
+};
+export type DuckImageResult = DuckImagePartial & {
+	generationDurationMs?: number;
+	imageModelDisplayName?: string;
+	title?: string;
+};
+
+const DUCK_IMAGE_MAX_MS = 180_000;
+const DUCK_IMAGE_IDLE_MS = 60_000;
+
+export type DeeprelayResult = {
+	_message: string;
+	model: string;
+	conversation: string;
+	response: string;
+	reasoning: string;
+};
+/** Backwards-compatible alias from when only DeepSeek existed. */
+export type DeepseekResult = DeeprelayResult;
+
+const DEEPRELAY_URL = "https://api.deeprelay.ai/v1/chat/completions";
+const DEEPSEEK_MODEL = "deeprelay/deepseek-v4.1-flash-1214";
+const DEEPSEEK_MODEL_ALIAS = "deeprelay/deepseek-v4.1-flash";
+const GLM_MODEL = "deeprelay/glm-5.3-flash";
+const REDDIT_TOKEN_URL = "https://www.reddit.com/svc/shreddit/token";
+const REDDIT_ANSWERS_URL = "https://answers.reddit.com/v1/answers";
+const REDDIT_SOURCE = "TYPEAHEAD_EXPANDED_SEARCH_BAR";
+const REDDIT_FEATURES = ["ra:block_quote", "ra:block_quote_card", "ra:inline_quote", "ra:source", "ra:carousel", "ra:videocard", "ra:imagecard", "ra:product", "ra:retailers", "ra:retailer", "ra:product_card", "ra:hero_product_card", "ra:grid", "ra:subreddit", "ra:reasoning", "ra:thinking_step", "ra:subreddit_source_bar", "ra:post_sources", "ra:post_source", "ra:subreddit_sources", "ra:subreddit_source", "ra:post", "ra:post_collection", "ra:official_entity"];
+
+type RedditSession = {
+	jar: string;
+	token: string;
+	expires: number;
+	quotaRemaining?: number;
+};
+
+let redditSession: RedditSession | null = null;
+let redditSessionInflight: Promise<RedditSession> | null = null;
+
+/** Refresh the anonymous session before its Answers quota drops below this. */
+const REDDIT_MIN_QUOTA = 5;
+const redditCommentCache = new Map<string, string>();
+
+export type WebLookupResult = {
+	responseId: string;
+	url: string;
+	title: string;
+	description: string;
+	source: string;
+	language: { code: string; name: string };
+	favicon: string;
+};
+
+const GOOGLE_SEARCH = "https://www.google.com/search";
+
+const getRandomInt = (min: number, max: number) => Math.floor(Math.random() * (max - min + 1)) + min;
+export const getYoutubeVisitorKey = async () => {
+	if (!keyYoutubeVisitor) {
+		keyYoutubeVisitor = await youtubeVisitorKey();
+	}
+	return keyYoutubeVisitor;
+};
 function getCachedCaptionPot(videoId: string) {
 	const entry = captionPoTokenCache.get(videoId);
 	if (entry && entry.exp > Date.now()) return entry.token;
@@ -87,7 +496,6 @@ function setCachedCaptionPot(videoId: string, token: string) {
 		exp: bgIntegrityExp || Date.now() + CAPTION_POT_TTL_FALLBACK,
 	});
 }
-
 async function ensureBotGuardDom() {
 	if (typeof (globalThis as any).window !== "undefined" && typeof (globalThis as any).document !== "undefined") return;
 	const { JSDOM } = await import("jsdom");
@@ -97,7 +505,6 @@ async function ensureBotGuardDom() {
 		document: dom.window.document,
 	});
 }
-
 function getFallbackPoToken() {
 	const id = Math.random().toString(36).substring(2, 13);
 	const ts = Math.floor(Date.now() / 1000);
@@ -107,7 +514,6 @@ function getFallbackPoToken() {
 		visitor_data: visitorData,
 	};
 }
-
 // Cold-start (session-bound) token for initial playback, built from a fresh visitor id.
 async function installBotGuardInterpreter() {
 	await ensureBotGuardDom();
@@ -122,7 +528,6 @@ async function installBotGuardInterpreter() {
 	bgProgram = challenge.program as string;
 	bgGlobalName = challenge.globalName as string;
 }
-
 async function refreshBotGuardIntegrity() {
 	if (bgRefreshPromise) return bgRefreshPromise;
 	bgRefreshPromise = (async () => {
@@ -154,7 +559,6 @@ async function refreshBotGuardIntegrity() {
 	});
 	return bgRefreshPromise;
 }
-
 export async function initBotGuard() {
 	if (bgProgram && bgGlobalName) return;
 	if (bgInitPromise) return bgInitPromise;
@@ -166,7 +570,6 @@ export async function initBotGuard() {
 	});
 	return bgInitPromise;
 }
-
 // Content-bound token: fresh challenge + full generate (no cached integrity).
 async function generateCbPotFall(videoId: string) {
 	await ensureBotGuardDom();
@@ -208,7 +611,6 @@ async function generateCbPotFall(videoId: string) {
 	if (!token) throw new Error("poToken generation produced no token");
 	return token;
 }
-
 export async function getBotGuardChallenge() {
 	await initBotGuard();
 	await getYoutubeVisitorKey();
@@ -216,7 +618,6 @@ export async function getBotGuardChallenge() {
 	if (!visitorData) throw new Error("Could not get YouTube visitor data");
 	return { visitorData };
 }
-
 export async function generateYoutubePoToken() {
 	const { visitorData } = await getBotGuardChallenge();
 	bgVisitorData = visitorData;
@@ -225,7 +626,6 @@ export async function generateYoutubePoToken() {
 		visitor_data: visitorData,
 	};
 }
-
 async function getYoutubeCaptionPoToken(videoId: string) {
 	const cached = getCachedCaptionPot(videoId);
 	if (cached) return cached;
@@ -233,7 +633,6 @@ async function getYoutubeCaptionPoToken(videoId: string) {
 	setCachedCaptionPot(videoId, token);
 	return token;
 }
-
 export async function getPoToken() {
 	if (poTokenCache) return poTokenCache;
 	// A startup worker may have pre-minted a token and stashed it here. Adopt it
@@ -258,20 +657,17 @@ export async function getPoToken() {
 	poTokenCache = await poTokenInFlight;
 	return poTokenCache;
 }
-
 // Prime poTokenCache before building requests or fields are silently omitted; single-flighted.
 // Cheap when cached (usual case); only blocks on a BotGuard mint if warmup failed/expired.
 export async function ensurePoToken() {
 	return await getPoToken();
 }
-
 // Warm at startup so the first request skips the BotGuard mint; never rejects, falls back to lazy mint.
 export async function warmPoToken() {
 	const existing = await getPoToken();
 	if (existing?.po_token) console.log("[Botguard] Initialized");
 	return existing;
 }
-
 function withYoutubePoToken(baseUrl: any, poToken: string) {
 	if (!baseUrl) return null;
 	const clientVersion = keyYoutubeVisitor?.client_version || "2.20261230";
@@ -298,7 +694,6 @@ function withYoutubePoToken(baseUrl: any, poToken: string) {
 		return `${baseUrl}${separator}fmt=json3&potc=1&pot=${encodeURIComponent(poToken)}&xorb=2&xobt=3&xovt=3&cbr=Firefox&cbrver=153.0&c=WEB&cver=${clientVersion}&cplayer=UNIPLAYER&cos=${platformType}&cplatform=DESKTOP`;
 	}
 }
-
 function getYoutubeChallengeObject(videoId: string, captionPoToken: string) {
 	let decodedVisitorData: any = null;
 	if (poTokenCache?.visitor_data) {
@@ -316,40 +711,8 @@ function getYoutubeChallengeObject(videoId: string, captionPoToken: string) {
 		},
 	};
 }
-
 export { userAgent, userAgent_mobile, discordUserAgent, commonHeaders };
-
-const TIKTOK_WEB_UA = userAgentChrome;
-const TIKTOK_WEB_UA_VERSION = TIKTOK_WEB_UA.replace("Mozilla/", "");
-const TIKTOK_WEB_SEARCH_CODE = '{"tiktok":{"client_params_x":{"search_engine":{"ies_mt_user_live_video_card_use_libra":1,"mt_search_general_user_live_card":1}},"search_server":{}}}';
-const TIKTOK_WEB_SIGN_OPTS = {
-	ubcode: 14,
-	canvas: 411533585,
-	version: "5.3.2",
-	scm_version: "1.0.0.417",
-	total_reqs: 6,
-	enc_reqs: 1,
-	envcode: 1,
-	field_53: "www.tiktok.com/search",
-};
-
-const HTTP_URL_RE = /^https?:\/\//;
-const WS_COLLAPSE_RE = /\s+/g;
-const PROTO_REL_RE = /^\/\//;
-const SHORTS_URL_RE = /^\/shorts/;
-const MUSIC_EXPLICIT_RE = /^MUSIC_EXPLICIT/;
-const MUSIC_ARTIST_PAGE_RE = /^MUSIC_PAGE_TYPE_ARTIST/;
-const MPRE_ID_RE = /^MPRE/;
-const GOOGLE_URLQ_RE = /^\/url\?/;
-const TAG_STRIP_RE = /<[^>]*>/g;
 const absHttps = (u: any): any => (typeof u === "string" && PROTO_REL_RE.test(u) ? "https:" + u : u);
-
-// Discord fetch wrapper with per-bucket and global rate limiting
-const discordRateLimitBuckets = new Map<string, { limit: number; remaining: number; resetAfter: number; resetAt: number }>();
-let discordGlobalReqCount = 0;
-let discordGlobalReqReset = Date.now() + 1000;
-const discordGlobalQueue: (() => void)[] = [];
-
 export const discordFetch = async (url: string, options: RequestInit = {}): Promise<Response> => {
 	const waitForGlobalSlot = async () => {
 		if (Date.now() >= discordGlobalReqReset) {
@@ -421,16 +784,8 @@ export const discordFetch = async (url: string, options: RequestInit = {}): Prom
 
 	return await execute();
 };
-
 const responseStatus = (response: any): number => response?.status ?? response?.statusCode ?? 0;
-
-const YOUTUBE_JSON_MAX_RETRIES = 10;
-const YOUTUBE_JSON_RETRY_DELAY_MS = 1000;
-
-type YoutubeFetchResult<T> = { ok: true; data: T } | { ok: false };
-
 const sleepYoutubeRetry = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
-
 const parseYoutubeJsonResponse = async (response: Response): Promise<any> => {
 	const text = await response.text();
 
@@ -450,7 +805,6 @@ const parseYoutubeJsonResponse = async (response: Response): Promise<any> => {
 	}
 	return data;
 };
-
 const parseYoutubeInitialDataResponse = async (response: Response): Promise<any> => {
 	const html = await response.text();
 
@@ -464,7 +818,6 @@ const parseYoutubeInitialDataResponse = async (response: Response): Promise<any>
 	}
 	return data;
 };
-
 const parseYoutubeSuggestResponse = async (response: Response): Promise<any> => {
 	const raw = (await response.text()).trim();
 
@@ -483,7 +836,6 @@ const parseYoutubeSuggestResponse = async (response: Response): Promise<any> => 
 	}
 	return data;
 };
-
 async function fetchYoutubeWithRetry<T>(request: () => Promise<Response>, parse: (response: Response) => Promise<T>, label: string): Promise<YoutubeFetchResult<T>> {
 	for (let attempt = 0; attempt <= YOUTUBE_JSON_MAX_RETRIES; attempt++) {
 		let status = 0;
@@ -510,7 +862,6 @@ async function fetchYoutubeWithRetry<T>(request: () => Promise<Response>, parse:
 	}
 	return { ok: false };
 }
-
 const mixPanelOwners = (panel: any): any => {
 	const runs = panel?.longBylineText?.runs || [];
 
@@ -549,7 +900,6 @@ const mixPanelOwners = (panel: any): any => {
 	}
 	return owners;
 };
-
 const mixAltOwners = (lvm: any): any => {
 	const lockup = lvm?.metadata?.lockupMetadataViewModel;
 	const parts = lockup?.metadata?.contentMetadataViewModel?.metadataRows?.[0]?.metadataParts || [];
@@ -570,7 +920,6 @@ const mixAltOwners = (lvm: any): any => {
 	if (owners.length === 1) owners[0].avatar = avatar;
 	return owners;
 };
-
 const fetchYoutubeMixInitialData = async (videoId: string, playlistId: string): Promise<any | null> => {
 	if (!videoId || !playlistId) return null;
 
@@ -653,21 +1002,18 @@ const fetchYoutubeMixInitialData = async (videoId: string, playlistId: string): 
 		return null;
 	}
 };
-
 const responseText = async (response: any): Promise<string> => {
 	if (!response) return "";
 	if (typeof response.text === "function") return await response.text();
 	if (typeof response.text === "string") return response.text;
 	return "";
 };
-
 export const getQuery = (c: Context, key: string) => {
 	const val = c.req.query(key);
 	if (val === undefined) return undefined;
 	if (val === "null") return null;
 	return val;
 };
-
 export const getToken = (c: Context) => {
 	try {
 		const token = c.req.query("token");
@@ -678,7 +1024,6 @@ export const getToken = (c: Context) => {
 		return null;
 	}
 };
-
 const parseAbbreviatedNumber = (str: string | null | undefined): number | null => {
 	if (!str) return null;
 	const cleanStr = str
@@ -705,7 +1050,6 @@ const parseAbbreviatedNumber = (str: string | null | undefined): number | null =
 	}
 	return Math.floor(num);
 };
-
 const formatAbbreviatedNumber = (num: number | string | null | undefined): string => {
 	if (num === null || num === undefined) return "0";
 	const n = typeof num === "string" ? parseFloat(num) : num;
@@ -716,9 +1060,6 @@ const formatAbbreviatedNumber = (num: number | string | null | undefined): strin
 	if (n >= 1000) return (n / 1000).toFixed(1).replace(/\.0$/, "") + "K";
 	return n.toString();
 };
-
-const YT_INITIAL_RE = /ytInitialData\s*=\s*\{/;
-
 export const parseYtInitial = (html: any) => {
 	try {
 		if (typeof html !== "string") return null;
@@ -732,7 +1073,6 @@ export const parseYtInitial = (html: any) => {
 		return null;
 	}
 };
-
 // Extracts a string-aware balanced {...} at bracePos; null when absent.
 const extractBalancedJsObjectAt = (html: string, bracePos: number): string | null => {
 	if (html[bracePos] !== "{") return null;
@@ -756,7 +1096,6 @@ const extractBalancedJsObjectAt = (html: string, bracePos: number): string | nul
 	}
 	return null;
 };
-
 // Parses SvelteKit's unquoted-key object literals: unknown identifiers -> null, duplicate keys last-wins.
 const parseLooseJsValue = (input: string): any => {
 	let pos = 0;
@@ -875,7 +1214,6 @@ const parseLooseJsValue = (input: string): any => {
 	if (pos !== input.length) throw new Error("Trailing characters");
 	return value;
 };
-
 // Shared Next.js Flight (RSC) parsing for profile pages that ship data in
 // self.__next_f.push([1, "..."]) chunks. extractFlightPushContents isolates
 // each decoded push payload in order; flightJsonRows additionally parses
@@ -904,7 +1242,6 @@ const flightJsonRows = function* (html: string, keep?: (line: string, json: stri
 		}
 	}
 };
-
 // Walk every object/array node in a parsed Flight value (pre-order).
 const walkFlight = (node: any, visit: (obj: any) => void): void => {
 	if (!node || typeof node !== "object") return;
@@ -935,12 +1272,10 @@ const findFlightObject = (node: any, predicate: (obj: any) => boolean): any => {
 // Extract the text after an embedded-<script> marker, up to the first </script>.
 const extractScriptTextAfter = (html: string, marker: string): string | undefined => html.split(marker)[1]?.split("</script>")[0];
 const parseScriptJsonAfter = (html: string, marker: string): any => JSON.parse(extractScriptTextAfter(html, marker) as string);
-
 // Guns.lol profile payload signature inside Next.js Flight rows.
 const isGunsProfileData = (data: any): boolean => {
 	return !!data && typeof data === "object" && !Array.isArray(data) && !!data.config && typeof data.config === "object" && (typeof data.username === "string" || typeof data._id === "string" || typeof data.account_created === "number");
 };
-
 const collectGunsFlightData = (node: any, out: any[]): void => {
 	if (!node || typeof node !== "object") return;
 	if (Array.isArray(node)) {
@@ -954,67 +1289,6 @@ const collectGunsFlightData = (node: any, out: any[]): void => {
 	}
 	for (const value of Object.values(node)) collectGunsFlightData(value, out);
 };
-
-let keysc: string | undefined;
-let keysp: string | undefined;
-let keysptoken: string | undefined;
-let keyflickr: string | undefined;
-let keybearer: string | undefined;
-let keydeezer: string | undefined;
-let keyimgur: string | undefined;
-let keygiphy: string | undefined;
-let keycrunchy: string | undefined;
-let keytumblr: string | undefined = process.env.TUMBLR;
-let keydevian: { cookie: string; csrfToken: string } | null;
-let keyInstagram: {
-	cookie: string;
-	lsd: string | null;
-	csrf: string | null;
-	app_id: string | null;
-} | null = null;
-let saweriaBuildId: string | undefined;
-let twitterAuth: string | undefined = "AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA";
-let redditCookies: string = "";
-let tiktokSessionKeys: any = {};
-let tiktokWafCookie: string = "";
-let unsplashClientHash: string = "f048c76212df482c67befc2ffebd9b96941f7bce32";
-let unsplashWafCookie: string = "";
-let shazamCfCookie: string | null = "";
-let magnificBuildId: string | null = "";
-let magnificCookies: string = "";
-let driftCookies: string | null = null;
-let gunsCookies: string | null = null;
-let rageCookies: string | null = null;
-let emojiDataCache: EmojiDatabase | null = null;
-let emojiLoadPromise: Promise<EmojiDatabase | null> | null = null;
-let playStoreBootstrap: {
-	fSid: string;
-	bl: string;
-	x: string;
-	expire: number;
-} | null = null;
-let nagerCountriesCache: any[] | null = null;
-let nagerCountriesPromise: Promise<any[] | null> | null = null;
-let googleTtsWiz: {
-	fSid: string;
-	bl: string;
-	at: string | null;
-	expire: number;
-} | null = null;
-let googleTtsCookies: string | null = null;
-
-// Akamai PoW-challenges magnific bursts: pace hits, dedupe/cache briefly, single-flight key refreshes.
-const MAGNIFIC_MIN_GAP_MS = 1000;
-const MAGNIFIC_CACHE_TTL_MS = 60_000;
-const magnificCache = new Map<string, { exp: number; data: any }>();
-const magnificInflight = new Map<string, Promise<any>>();
-let magnificGate: Promise<void> = Promise.resolve();
-let magnificLastHit = 0;
-let magnificKeyInflight: Promise<{
-	buildId: string;
-	cookies: string;
-} | null> | null = null;
-
 const magnificPace = async (): Promise<void> => {
 	let release!: () => void;
 	const prev = magnificGate;
@@ -1030,7 +1304,6 @@ const magnificPace = async (): Promise<void> => {
 		release();
 	}
 };
-
 const refreshMagnificKey = (): Promise<{
 	buildId: string;
 	cookies: string;
@@ -1042,7 +1315,6 @@ const refreshMagnificKey = (): Promise<{
 	}
 	return magnificKeyInflight;
 };
-
 const setTiktokWafCookie = (solved: string) => {
 	if (tiktokWafCookie && tiktokSessionKeys.cookie?.includes(tiktokWafCookie)) {
 		tiktokSessionKeys.cookie = tiktokSessionKeys.cookie.replace(tiktokWafCookie, "");
@@ -1050,22 +1322,6 @@ const setTiktokWafCookie = (solved: string) => {
 	tiktokWafCookie = solved;
 	tiktokSessionKeys.cookie = (tiktokSessionKeys.cookie || "") + solved;
 };
-
-type DiscordListCacheValue = { status: number; statusText: string; data: any };
-type DiscordListCacheEntry = {
-	expiresAt: number;
-	value: DiscordListCacheValue;
-};
-const DISCORD_LIST_CACHE_TTL = 5 * 60 * 1000;
-let discordObj: Record<string, DiscordListCacheEntry> = {};
-let discordListCacheFetches: Record<string, Promise<DiscordListCacheValue> | undefined> = {};
-let discordListMemberPartialObj: Record<string, DiscordListCacheEntry | undefined> = {};
-let discordListMemberFetches: Record<string, Promise<void> | undefined> = {};
-let konaSummary: any;
-
-let googleImgSpAuth: any = {};
-
-let flickrCloakSessionRef: any = null;
 const flickrCloakSession = (): any => {
 	if (!flickrCloakSessionRef) {
 		flickrCloakSessionRef = new HttpcloakSession({
@@ -1076,11 +1332,6 @@ const flickrCloakSession = (): any => {
 	}
 	return flickrCloakSessionRef;
 };
-
-// api.flickr.com answers 502 (text/html) unless the request carries the
-// xb/ccc cookies set by flickr.com - prime the session jar from the
-// homepage first (re-primed once if an early attempt still fails).
-let flickrCookieJar = "";
 const primeFlickrCookies = async (force = false): Promise<string> => {
 	if (flickrCookieJar && !force) return flickrCookieJar;
 	const seedJar = (jar: Record<string, string>): boolean => {
@@ -1131,7 +1382,6 @@ const primeFlickrCookies = async (force = false): Promise<string> => {
 	} catch {}
 	return flickrCookieJar;
 };
-
 // api.flickr.com intermittently answers 502 (text/html error page) on fresh
 // TLS handshakes and recovers on retry; the pooled cloak session also
 // reuses connections across the search/getInfo/getSizes calls.
@@ -1166,7 +1416,6 @@ const flickrApiGet = async (url: string): Promise<{ status: number; json: any | 
 	}
 	return { status: lastStatus, json: null, text: lastText };
 };
-
 export const Flickr = async function Flickr(que: string, refresh_auth?: boolean, limit_number: number = 10): Promise<any> {
 	if (!que) return null;
 
@@ -1271,7 +1520,6 @@ export const Flickr = async function Flickr(que: string, refresh_auth?: boolean,
 		return null;
 	}
 };
-
 export const YTVideo = async function YTVideo(que: string, deepSearch: boolean = false) {
 	if (!que) return null;
 	try {
@@ -1502,7 +1750,6 @@ export const YTVideo = async function YTVideo(que: string, deepSearch: boolean =
 		return null;
 	}
 };
-
 export const YTMusic = async function YTMusic(que: string, deepSearch: boolean = false) {
 	if (!que) return null;
 	try {
@@ -1702,7 +1949,6 @@ export const YTMusic = async function YTMusic(que: string, deepSearch: boolean =
 		return null;
 	}
 };
-
 export const GoogleSuggest = async function GoogleSuggest(que: string) {
 	if (!que) return null;
 	try {
@@ -1721,7 +1967,6 @@ export const GoogleSuggest = async function GoogleSuggest(que: string) {
 		return null;
 	}
 };
-
 export const DuckDuckGoSuggest = async function DuckDuckGoSuggest(que: string) {
 	if (!que) return null;
 	try {
@@ -1747,7 +1992,6 @@ export const DuckDuckGoSuggest = async function DuckDuckGoSuggest(que: string) {
 		return null;
 	}
 };
-
 export const YTPlaylist = async function YTPlaylist(que: string) {
 	if (!que) return null;
 	try {
@@ -1869,7 +2113,6 @@ export const YTPlaylist = async function YTPlaylist(que: string) {
 		return null;
 	}
 };
-
 export const SCMusic = async function SCMusic(que: string, refresh_auth?: boolean, limit_number: number = 1): Promise<any> {
 	if (!que) return null;
 
@@ -1908,7 +2151,6 @@ export const SCMusic = async function SCMusic(que: string, refresh_auth?: boolea
 		return null;
 	}
 };
-
 export const SPMusic = async function SPMusic(que: string, refresh_auth: boolean = false, limit_number: number = 1): Promise<any> {
 	if (!que) return null;
 
@@ -1988,7 +2230,6 @@ export const SPMusic = async function SPMusic(que: string, refresh_auth: boolean
 		return null;
 	}
 };
-
 export const SPMixSearch = async function SPMixSearch(query: string, refresh_auth: boolean = false, limit_number: number = 1): Promise<any> {
 	if (!query) return null;
 
@@ -2133,7 +2374,6 @@ export const SPMixSearch = async function SPMixSearch(query: string, refresh_aut
 		return null;
 	}
 };
-
 export const YTLyrics = async function YTLyrics(url: string, container?: any) {
 	let videoId = url.match(/(?:[?&]v(?:i)?=|(?:^|\/)(?:youtu\.be|v|vi|u\/\w|embed|shorts|watch|live|source)\/)([A-Za-z0-9_-]{11})(?=$|[?#&/])/)?.[1];
 	videoId = videoId || undefined;
@@ -2261,7 +2501,6 @@ export const YTLyrics = async function YTLyrics(url: string, container?: any) {
 		return null;
 	}
 };
-
 export const ShazamLyrics = async function ShazamLyrics(que: string, refresh_auth: boolean = false): Promise<any> {
 	if (!que) return null;
 	try {
@@ -2486,7 +2725,6 @@ export const ShazamLyrics = async function ShazamLyrics(que: string, refresh_aut
 		return null;
 	}
 };
-
 export const Deezer = async function Deezer(que: string, limits: number = 1) {
 	if (!que) return null;
 	try {
@@ -2499,7 +2737,6 @@ export const Deezer = async function Deezer(que: string, limits: number = 1) {
 		return null;
 	}
 };
-
 export const DeezerWeb = async function DeezerWeb(que: string) {
 	if (!que) return null;
 	try {
@@ -2554,13 +2791,6 @@ export const DeezerWeb = async function DeezerWeb(que: string) {
 		return null;
 	}
 };
-
-const tiktokWebSearchCloak = new HttpcloakSession({
-	preset: HttpcloakPreset.CHROME_LATEST_WINDOWS,
-	httpVersion: "h2",
-	timeout: 30,
-});
-
 const tiktokWebApiGet = async (path: string, params: Array<[string, string]>, referer: string): Promise<{ payload?: any | null; error?: string }> => {
 	if (!tiktokSessionKeys?.device_id) tiktokSessionKeys = await tiktokSessions();
 	if (!tiktokSessionKeys?.device_id) return { error: "Failed to initialize TikTok session" };
@@ -2623,14 +2853,12 @@ const tiktokWebApiGet = async (path: string, params: Array<[string, string]>, re
 		return { error: "Akamai asking to verify you're not a bot" };
 	}
 };
-
 const tiktokPlayUrl = (url?: string): string | null => {
 	if (!url) return null;
 	const match = url.match(/^https?:\/\/(?:www\.)?tiktok\.com(\/aweme\/v1\/play\/\?.*)$/);
 	if (!match) return url;
 	return `https://api.tiktokv.com${match[1]}`.replace(/([?&])faid=\d+/, "$1faid=563145");
 };
-
 const tiktokBestGear = (gears: any): any => {
 	if (!Array.isArray(gears) || gears.length === 0) return null;
 	return gears.reduce((best: any, gear: any) => {
@@ -2643,7 +2871,6 @@ const tiktokBestGear = (gears: any): any => {
 		return (Number(gear?.Bitrate) || 0) > (Number(best?.Bitrate) || 0) ? gear : best;
 	}, null);
 };
-
 const resolveTiktokPlayUrl = async (url?: string): Promise<string | null> => {
 	const playUrl = tiktokPlayUrl(url);
 	if (!playUrl) return null;
@@ -2661,7 +2888,6 @@ const resolveTiktokPlayUrl = async (url?: string): Promise<string | null> => {
 		return playUrl;
 	}
 };
-
 export const TiktokVideo = async function TiktokVideo(url: string) {
 	if (!url) return null;
 
@@ -2884,7 +3110,6 @@ export const TiktokVideo = async function TiktokVideo(url: string) {
 		return null;
 	}
 };
-
 export async function SavetikVideo(url: string) {
 	if (!url) return null;
 	try {
@@ -2941,7 +3166,6 @@ export async function SavetikVideo(url: string) {
 		return null;
 	}
 }
-
 export const deezerLyrics = async function deezerLyrics(que: string, refresh_auth: boolean = false): Promise<any> {
 	if (!que) return null;
 
@@ -3022,7 +3246,6 @@ export const deezerLyrics = async function deezerLyrics(que: string, refresh_aut
 		return null;
 	}
 };
-
 export const tidalLyrics = async function tidalLyrics(que: string, refresh_auth: boolean = false): Promise<any> {
 	if (!que) return null;
 
@@ -3081,7 +3304,6 @@ export const tidalLyrics = async function tidalLyrics(que: string, refresh_auth:
 		return null;
 	}
 };
-
 export const SPLyrics = async function SPLyrics(que: string, refresh_auth: boolean = false): Promise<any> {
 	if (!que) return null;
 
@@ -3160,7 +3382,6 @@ export const SPLyrics = async function SPLyrics(que: string, refresh_auth: boole
 		return null;
 	}
 };
-
 export const LavalinkLyrics = async function LavalinkLyrics(que: string, trackEncoded?: string | null): Promise<any> {
 	if (!que && !trackEncoded) return null;
 	try {
@@ -3236,7 +3457,6 @@ export const LavalinkLyrics = async function LavalinkLyrics(que: string, trackEn
 		return null;
 	}
 };
-
 export const LRCLib = async function LRCLib(que: string): Promise<any> {
 	if (!que) return null;
 	try {
@@ -3276,7 +3496,6 @@ export const LRCLib = async function LRCLib(que: string): Promise<any> {
 		return null;
 	}
 };
-
 export const KugouLyrics = async function KugouLyrics(que: string): Promise<any> {
 	if (!que) return null;
 	try {
@@ -3349,9 +3568,6 @@ export const KugouLyrics = async function KugouLyrics(que: string): Promise<any>
 		return null;
 	}
 };
-
-const QQ_MUSICU = "https://u.y.qq.com/cgi-bin/musicu.fcg";
-
 async function qqContext(): Promise<{
 	headers: Record<string, string>;
 	guid: string;
@@ -3369,11 +3585,9 @@ async function qqContext(): Promise<{
 		return { headers, guid: "" };
 	}
 }
-
 function qqComm(guid: string): Record<string, any> {
 	return guid ? { ct: 19, cv: 1873, guid } : { ct: 19, cv: 1873 };
 }
-
 async function qqSearchSong(que: string): Promise<{ mid: string; id: number; name: string; singer: string } | null> {
 	const url = "https://c.y.qq.com/soso/fcgi-bin/search_for_qq_cp?g_tk=5381&uin=0&format=json&inCharset=utf-8&outCharset=utf-8&notice=0&platform=h5&needNewCode=1&w=" + encodeURIComponent(que) + "&zhidaqu=1&catZhida=1&t=0&flag_qc=1&ie=utf-8&sem=1&aggr=0&perpage=1&n=1&p=1&remoteplace=txt.yqq.song";
 	const res = await fetch(url, {
@@ -3431,7 +3645,6 @@ function qqHeaderLine(line: string, title: string, artist: string): boolean {
 	if (parts.length === 0) return text === t;
 	return parts.some((p) => text.indexOf(p) >= 0);
 }
-
 function qqSplitLyrics(lrc: string, title?: string, artist?: string): { plain: string | null; synced: string | null } {
 	let lines = lrc.split("\n").filter((l) => !/^\[[a-zA-Z]+:[^\]]*\]$/.test(l.trim()));
 	while (lines.length > 0 && qqHeaderLine(lines[0], title || "", artist || "")) lines.shift();
@@ -3539,7 +3752,6 @@ export const Tidal = async function Tidal(que: string, refresh?: boolean, limits
 		return null;
 	}
 };
-
 export const TidalOpen = async function TidalOpen(que: string, refresh?: boolean, limits: number = 1): Promise<any> {
 	if (!que) return null;
 
@@ -3590,7 +3802,6 @@ export const TidalOpen = async function TidalOpen(que: string, refresh?: boolean
 		return null;
 	}
 };
-
 export const Genius = async function Genius(que: string) {
 	if (!que) return null;
 	try {
@@ -3624,14 +3835,9 @@ export const Genius = async function Genius(que: string) {
 		return null;
 	}
 };
-
 export function Number_random(min: number, max: number) {
 	return Math.floor(Math.random() * (max - min + 1)) + min;
 }
-
-const CONVO_KEY = new Bun.CryptoHasher("sha256").update("conversation").digest();
-const GEMINI_RETRY_COOLDOWN_MS = 1000;
-
 function encryptConvo(data: string): string {
 	const iv = crypto.randomBytes(12);
 	const cipher = crypto.createCipheriv("aes-256-gcm", CONVO_KEY, iv);
@@ -3639,7 +3845,6 @@ function encryptConvo(data: string): string {
 	const authTag = cipher.getAuthTag();
 	return Buffer.concat([iv, authTag, encrypted]).toString("base64url");
 }
-
 function decryptConvo(encoded: string): string {
 	const buf = Buffer.from(encoded, "base64url");
 	const iv = buf.subarray(0, 12);
@@ -3649,16 +3854,6 @@ function decryptConvo(encoded: string): string {
 	decipher.setAuthTag(authTag);
 	return decipher.update(encrypted) + decipher.final("utf-8");
 }
-
-let geminiWiz: {
-	fSid: string;
-	bl: string;
-	at: string | null;
-	expire: number;
-} | null = null;
-let geminiCookies: string | null = null;
-const geminiClientUuid = crypto.randomUUID().toUpperCase();
-
 const getGeminiWiz = async () => {
 	if (geminiWiz && geminiWiz.expire > Date.now()) return geminiWiz;
 	try {
@@ -3681,9 +3876,6 @@ const getGeminiWiz = async () => {
 	}
 	return geminiWiz;
 };
-
-let geminiReqId = 0;
-
 export const Gemini = async function Gemini(que: string, convo: any, retry: number = 0) {
 	if (!que) return null;
 
@@ -3888,7 +4080,6 @@ export const Gemini = async function Gemini(que: string, convo: any, retry: numb
 
 	return responseBody;
 };
-
 function getGeminiError(code: number | null) {
 	switch (code) {
 		case 13:
@@ -3916,41 +4107,6 @@ function getGeminiError(code: number | null) {
 			return code != null ? { message: "Can't continue stream response", code } : null;
 	}
 }
-
-// Non-English (primarily Indonesian) language-name aliases -> code.
-const langNameAliases: Record<string, string> = {
-	inggris: "en",
-	spanyol: "es",
-	prancis: "fr",
-	jerman: "de",
-	italia: "it",
-	portugis: "pt-BR",
-	belanda: "nl",
-	rusia: "ru",
-	jepang: "ja",
-	korea: "ko",
-	cina: "zh-CN",
-	tionghoa: "zh-CN",
-	mandarin: "zh-CN",
-	arab: "ar",
-	turki: "tr",
-	hindi: "hi",
-	indonesia: "id",
-	melayu: "ms",
-	thailand: "th",
-	vietnam: "vi",
-	polandia: "pl",
-	ukraina: "uk",
-	yunani: "el",
-	ibrani: "he",
-	filipina: "fil",
-	swedia: "sv",
-	norwegia: "no",
-	denmark: "da",
-	finlandia: "fi",
-};
-
-let idLangNameCache: Map<string, string> | null = null;
 const indonesianLangCode = (lower: string): string | null => {
 	const direct = langNameAliases[lower];
 	if (direct) return direct;
@@ -3975,7 +4131,6 @@ const indonesianLangCode = (lower: string): string | null => {
 		return null;
 	}
 };
-
 export const findLangCode = (input?: string): string | null => {
 	if (!input) return null;
 	const lower = input.toLowerCase();
@@ -3989,7 +4144,6 @@ export const findLangCode = (input?: string): string | null => {
 	if (byPartial) return byPartial.code;
 	return null;
 };
-
 const translateBuildResult = (que: string, lFrom: string | undefined, lTo: string | undefined, sourceLang: string, targetLang: string, translatedText: string, detectedSrc: string | null, kind: string, accuracy: any = null) => {
 	const src = detectedSrc || sourceLang;
 	return {
@@ -4003,7 +4157,6 @@ const translateBuildResult = (que: string, lFrom: string | undefined, lTo: strin
 		},
 	};
 };
-
 const translateWebFallback = async (text: string, sl: string, tl: string): Promise<{ text: string; src: string | null } | null> => {
 	try {
 		const wiz = await getGoogleTtsWiz();
@@ -4054,7 +4207,6 @@ const translateWebFallback = async (text: string, sl: string, tl: string): Promi
 		return null;
 	}
 };
-
 const translateDictFallback = async (text: string, sl: string, tl: string): Promise<{ text: string; src: string | null } | null> => {
 	try {
 		const res = await fetch("https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=" + sl + "&tl=" + tl + "&q=" + encodeURIComponent(text), {
@@ -4070,7 +4222,6 @@ const translateDictFallback = async (text: string, sl: string, tl: string): Prom
 		return null;
 	}
 };
-
 const translateAtFallback = async (
 	text: string,
 	sl: string,
@@ -4098,7 +4249,6 @@ const translateAtFallback = async (
 		return null;
 	}
 };
-
 const translateCloudFallback = async (text: string, sl: string, tl: string): Promise<{ text: string; src: string | null } | null> => {
 	try {
 		const key = process.env.GOOG_EX || "";
@@ -4130,7 +4280,6 @@ const translateCloudFallback = async (text: string, sl: string, tl: string): Pro
 		return null;
 	}
 };
-
 export const Translate = async function Translate(que: string, from?: string, to?: string) {
 	if (!que) return null;
 
@@ -4190,7 +4339,6 @@ function cleanTranscriptText(text: any) {
 		.replace(/\s+/g, " ")
 		.trim();
 }
-
 function getYoutubeiText(value: any) {
 	if (!value) return "";
 	if (typeof value === "string") return value;
@@ -4200,7 +4348,6 @@ function getYoutubeiText(value: any) {
 	if (typeof value.toString === "function" && value.toString !== Object.prototype.toString) return value.toString();
 	return "";
 }
-
 function parseHlsAttributes(line: string) {
 	const attrs: Record<string, string> = {};
 	const re = /([A-Z0-9-]+)=("([^"]*)"|[^,]*)/g;
@@ -4210,7 +4357,6 @@ function parseHlsAttributes(line: string) {
 	}
 	return attrs;
 }
-
 const extractYoutubePageJson = (html: string, variable: string) => {
 	if (typeof html !== "string" || !html) return null;
 	const match = new RegExp(`(?:var\\s+)?${variable}\\s*=\\s*`).exec(html);
@@ -4244,7 +4390,6 @@ const extractYoutubePageJson = (html: string, variable: string) => {
 	}
 	return null;
 };
-
 const collectYoutubeRenderers = (node: any, key: string, out: any[] = [], depth = 0): any[] => {
 	if (!node || typeof node !== "object" || depth > 40) return out;
 	if (Array.isArray(node)) {
@@ -4257,7 +4402,6 @@ const collectYoutubeRenderers = (node: any, key: string, out: any[] = [], depth 
 	}
 	return out;
 };
-
 const formatYoutubePublishDate = (value: any) => {
 	if (!value || typeof value !== "string") return null;
 	const parsed = new Date(value);
@@ -4269,7 +4413,6 @@ const formatYoutubePublishDate = (value: any) => {
 		timeZone: "UTC",
 	});
 };
-
 const formatYoutubeDuration = (value: any): string | null => {
 	if (value === null || value === undefined || value === "") return null;
 	let total = 0;
@@ -4287,13 +4430,11 @@ const formatYoutubeDuration = (value: any): string | null => {
 	const sec = s % 60;
 	return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}` : `${m}:${String(sec).padStart(2, "0")}`;
 };
-
 const buildYoutubeOwnerUrls = (paths: any): string[] | null => {
 	const list = (Array.isArray(paths) ? paths : [paths]).filter((p) => typeof p === "string" && p);
 	if (!list.length) return null;
 	return Array.from(new Set(list.map((p: string) => (HTTP_URL_RE.test(p) ? p : "https://www.youtube.com" + p))));
 };
-
 const buildYoutubeFeeds = (initialData: any) => {
 	const renderers = collectYoutubeRenderers(initialData, "endScreenVideoRenderer");
 	const seen = new Set<string>();
@@ -4319,7 +4460,6 @@ const buildYoutubeFeeds = (initialData: any) => {
 	}
 	return feeds;
 };
-
 const buildYoutubeData = (challenge: any, source: any) => ({
 	_challenge: challenge,
 	data: {
@@ -4345,9 +4485,6 @@ const buildYoutubeData = (challenge: any, source: any) => ({
 		captions: source.captions || [],
 	},
 });
-
-const YT_BOT_CHECK_RE = /sign in to confirm you(?:'|&#39;|’)?re not a bot/i;
-
 const youtubeMetaFromHtml = (html: string) => {
 	const map = new Map<string, string>();
 	const tags: string[] = [];
@@ -4371,7 +4508,6 @@ const youtubeMetaFromHtml = (html: string) => {
 		tags,
 	};
 };
-
 const youtubeText = (node: any): string | null => {
 	if (!node) return null;
 	if (typeof node === "string") return node;
@@ -4382,7 +4518,6 @@ const youtubeText = (node: any): string | null => {
 	}
 	return null;
 };
-
 export const buildYoutubePartialData = (videoId: string, playerResponse: any, initialData: any, html: string) => {
 	const details = playerResponse?.videoDetails || {};
 	const microformat = playerResponse?.microformat?.playerMicroformatRenderer || {};
@@ -4422,7 +4557,6 @@ export const buildYoutubePartialData = (videoId: string, playerResponse: any, in
 		_partial: true,
 	};
 };
-
 const normalizeYoutubeCaptions = (tracks: any[], poToken: string) =>
 	tracks
 		.filter((track: any) => track?.baseUrl || track?.base_url)
@@ -4434,7 +4568,6 @@ const normalizeYoutubeCaptions = (tracks: any[], poToken: string) =>
 			isTranslatable: !!(track.isTranslatable ?? track.is_translatable),
 			url: withYoutubePoToken(track.baseUrl || track.base_url, poToken),
 		}));
-
 async function getYoutubeLiveCaptions(hlsUrl: string | null | undefined) {
 	if (!hlsUrl) return [];
 	try {
@@ -4461,7 +4594,6 @@ async function getYoutubeLiveCaptions(hlsUrl: string | null | undefined) {
 		return [];
 	}
 }
-
 export const infoYoutube = async function infoYoutube(que: string, options?: { allowPartial?: boolean }) {
 	let videoId = que.match(/(?:[?&]v(?:i)?=|(?:^|\/)(?:youtu\.be|v|vi|u\/\w|embed|shorts|watch|live|source)\/)([A-Za-z0-9_-]{11})(?=$|[?#&/])/)?.[1];
 	videoId = videoId || undefined;
@@ -4550,7 +4682,6 @@ export const infoYoutube = async function infoYoutube(que: string, options?: { a
 		return null;
 	}
 };
-
 export const infoYoutubeChannel = async function infoYoutubeChannel(url: string, deepFetch: boolean = false): Promise<any> {
 	if (!url) return null;
 
@@ -5156,7 +5287,6 @@ export const infoYoutubeChannel = async function infoYoutubeChannel(url: string,
 		return null;
 	}
 };
-
 export const infoSoundcloud = async function infoSoundcloud(que: string, refresh_auth: boolean = false): Promise<any> {
 	if (!que) return null;
 	if (refresh_auth || !keysc) {
@@ -5194,13 +5324,6 @@ export const infoSoundcloud = async function infoSoundcloud(que: string, refresh
 		return null;
 	}
 };
-
-export type SoundcloudStreamCandidate = {
-	protocol: string;
-	mimeType?: string;
-	url: string;
-};
-
 export const infoSoundcloudStreams = async function infoSoundcloudStreams(url: string, refresh_auth: boolean = false): Promise<SoundcloudStreamCandidate[]> {
 	if (!url) return [];
 	if (refresh_auth || !keysc) {
@@ -5258,12 +5381,10 @@ export const infoSoundcloudStreams = async function infoSoundcloudStreams(url: s
 		return [];
 	}
 };
-
 export const infoSoundcloudStream = async function infoSoundcloudStream(url: string, refresh_auth: boolean = false): Promise<string | null> {
 	const streams = await infoSoundcloudStreams(url, refresh_auth);
 	return streams[0]?.url || null;
 };
-
 export const infoSpotify = async function infoSpotify(que: string) {
 	if (!que) return null;
 	try {
@@ -5290,7 +5411,6 @@ export const infoSpotify = async function infoSpotify(que: string) {
 		return null;
 	}
 };
-
 export const infoITunes = async function infoITunes(que: string) {
 	if (!que) return null;
 	try {
@@ -5327,7 +5447,6 @@ export const infoITunes = async function infoITunes(que: string) {
 		return null;
 	}
 };
-
 export const pinterest = async function pinterest(que: string, type: string = "all", limit_number: number = 20, ratio: string = "all") {
 	if (!que) return null;
 	let fallbackCount = 0;
@@ -5481,7 +5600,6 @@ export const pinterest = async function pinterest(que: string, type: string = "a
 		return null;
 	}
 };
-
 export const pinterestExplore = async function pinterestExplore(que: string, ratio: string = "all") {
 	if (!que) return null;
 	let fallbackCount = 0;
@@ -5617,7 +5735,6 @@ export const pinterestExplore = async function pinterestExplore(que: string, rat
 		return null;
 	}
 };
-
 export const infoPinterest = async function infoPinterest(que: string) {
 	if (!que) return null;
 	try {
@@ -5758,7 +5875,6 @@ export const infoPinterest = async function infoPinterest(que: string) {
 		return null;
 	}
 };
-
 export const Discord = async (token: string, guildId: string, payload: any, payloadError: any, reasonAudit?: string) => {
 	if (!token || token === "null") return { error: "Missing token" };
 	if (!guildId) return { error: "Missing guildId" };
@@ -5836,7 +5952,6 @@ export const Discord = async (token: string, guildId: string, payload: any, payl
 		return { error: "Something just happened" };
 	}
 };
-
 export const DiscordMember = async (token: string, guildId: string, payload: any, payloadError: any, reasonAudit?: string, isReset: boolean = false) => {
 	if (!token || token === "null") return { error: "Missing token" };
 	if (!guildId) return { error: "Missing guildId" };
@@ -5996,7 +6111,6 @@ export const DiscordMember = async (token: string, guildId: string, payload: any
 		return { error: "Something just happened" };
 	}
 };
-
 export const DiscordWebhook = async (token: string | null, guildId: string | null | undefined, payload: any) => {
 	const action = payload.action;
 
@@ -6158,7 +6272,6 @@ export const DiscordWebhook = async (token: string | null, guildId: string | nul
 		return { error: e.message };
 	}
 };
-
 export const GettyImage = async function GettyImage(que: string) {
 	if (!que) return null;
 	try {
@@ -6177,7 +6290,6 @@ export const GettyImage = async function GettyImage(que: string) {
 		return null;
 	}
 };
-
 export const Shutterstock = async function Shutterstock(que: string) {
 	if (!que) return null;
 
@@ -6205,7 +6317,6 @@ export const Shutterstock = async function Shutterstock(que: string) {
 		return null;
 	}
 };
-
 export const Unsplash = async function Unsplash(que: string) {
 	if (!que) return null;
 
@@ -6260,7 +6371,6 @@ export const Unsplash = async function Unsplash(que: string) {
 		return null;
 	}
 };
-
 export const Pixiv = async function Pixiv(que: string) {
 	if (!que) return null;
 
@@ -6287,7 +6397,6 @@ export const Pixiv = async function Pixiv(que: string) {
 		return null;
 	}
 };
-
 export const DiscordServers = async function DiscordServers(que: string) {
 	if (!que) return null;
 
@@ -6309,7 +6418,6 @@ export const DiscordServers = async function DiscordServers(que: string) {
 		return null;
 	}
 };
-
 export const BilibiliGlobal = async function BilibiliGlobal(que: string) {
 	if (!que) return null;
 
@@ -6353,7 +6461,6 @@ export const BilibiliGlobal = async function BilibiliGlobal(que: string) {
 		return null;
 	}
 };
-
 export const Bilibili = async function Bilibili(que: string) {
 	if (!que) return null;
 
@@ -6377,7 +6484,6 @@ export const Bilibili = async function Bilibili(que: string) {
 		return null;
 	}
 };
-
 export const DiscordApps = async function DiscordApps(que: string) {
 	if (!que) return null;
 
@@ -6399,7 +6505,6 @@ export const DiscordApps = async function DiscordApps(que: string) {
 		return null;
 	}
 };
-
 export const Jiosaavn = async function Jiosaavn(que: string) {
 	if (!que) return null;
 
@@ -6423,7 +6528,6 @@ export const Jiosaavn = async function Jiosaavn(que: string) {
 		return null;
 	}
 };
-
 export const Twitch = async function Twitch(que: string) {
 	if (!que) return null;
 
@@ -6472,7 +6576,6 @@ export const Twitch = async function Twitch(que: string) {
 		return null;
 	}
 };
-
 const getTwitchStreaming = async (masterUrl: string): Promise<any> => {
 	try {
 		const res = await fetch(masterUrl, { headers: { ...commonHeaders } });
@@ -6517,7 +6620,6 @@ const getTwitchStreaming = async (masterUrl: string): Promise<any> => {
 		return null;
 	}
 };
-
 export const TwitchProfile = async function TwitchProfile(que: string) {
 	if (!que) return null;
 	const segs = que.split(/[?#]/)[0].split("/").filter(Boolean);
@@ -6637,7 +6739,6 @@ export const TwitchProfile = async function TwitchProfile(que: string) {
 		return null;
 	}
 };
-
 const pickHighestKickThumbnail = (thumb: any): string | null => {
 	try {
 		if (!thumb) return null;
@@ -6658,7 +6759,6 @@ const pickHighestKickThumbnail = (thumb: any): string | null => {
 		return typeof thumb?.src === "string" ? thumb.src : null;
 	}
 };
-
 export const KickSearch = async function KickSearch(que: string, withStream: boolean = false) {
 	if (!que) return null;
 
@@ -6769,7 +6869,6 @@ export const KickSearch = async function KickSearch(que: string, withStream: boo
 		return null;
 	}
 };
-
 export const KickProfile = async function KickProfile(que: string) {
 	if (!que) return null;
 	const slug = que.split(/[?#]/)[0].split("/").filter(Boolean).pop()?.trim();
@@ -6802,7 +6901,6 @@ export const KickProfile = async function KickProfile(que: string) {
 		return null;
 	}
 };
-
 export const ThreadUser = async function ThreadUser(que: string) {
 	if (!que) return null;
 
@@ -6837,7 +6935,6 @@ export const ThreadUser = async function ThreadUser(que: string) {
 		return null;
 	}
 };
-
 export const Pexels = async function Pexels(que: string) {
 	if (!que) return null;
 
@@ -6872,7 +6969,6 @@ export const Pexels = async function Pexels(que: string) {
 		return null;
 	}
 };
-
 export const TiktokMusicDetail = async function TiktokMusicDetail(query: string) {
 	if (!query) return null;
 
@@ -6937,7 +7033,6 @@ export const TiktokMusicDetail = async function TiktokMusicDetail(query: string)
 		return null;
 	}
 };
-
 export const TiktokSearchVideo = async function TiktokSearchVideo(que: string, limit: number = 1, sort_type: number = 0) {
 	if (!que) return null;
 
@@ -7078,7 +7173,6 @@ export const TiktokSearchVideo = async function TiktokSearchVideo(que: string, l
 		return null;
 	}
 };
-
 export const TiktokSearchLive = async function TiktokSearchLive(que: string, limit: number = 1, cursor: number = 0) {
 	if (!que) return null;
 
@@ -7158,7 +7252,6 @@ export const TiktokSearchLive = async function TiktokSearchLive(que: string, lim
 		return null;
 	}
 };
-
 export const TiktokMusic = async function TiktokMusic(que: string, limit: number = 1, refresh_auth: boolean = false) {
 	if (!que) return null;
 
@@ -7227,7 +7320,6 @@ export const TiktokMusic = async function TiktokMusic(que: string, limit: number
 		return null;
 	}
 };
-
 export const TiktokUser = async function TiktokUser(que: string, limit: number = 1, refresh_auth: boolean = false) {
 	if (!que) return null;
 
@@ -7506,7 +7598,6 @@ export const TiktokFeed = async function TiktokFeed(region_code: string = "") {
 	}
 	return null;
 };
-
 export const DiscordTiktokFeed = async function DiscordTiktokFeed(token: string, channelId: string, messageId?: string) {
 	if (!token) return { error: "Missing token" };
 	if (!channelId) return { error: "Missing channelId" };
@@ -7641,7 +7732,6 @@ export const DiscordTiktokFeed = async function DiscordTiktokFeed(token: string,
 		return { error: e.message };
 	}
 };
-
 export const DiscordStream = async function DiscordStream(token: string, channelId: string, messageId?: string, url?: string, clone?: boolean, onEmbed?: boolean, name?: string, fallbackEmbed?: boolean) {
 	if (!token) return { error: "Missing token" };
 	if (!channelId) return { error: "Missing channelId" };
@@ -7815,7 +7905,6 @@ export const DiscordStream = async function DiscordStream(token: string, channel
 		return { error: "Failed to upload to Discord: " + e.message };
 	}
 };
-
 export const DiscordTTS = async function DiscordTTS(token: string, channelId: string, q: string, file_name?: string, messageId?: string, clone?: boolean, lang?: string, quality?: string) {
 	if (!token) return { error: "Missing token" };
 	if (!channelId) return { error: "Missing channelId" };
@@ -7919,7 +8008,6 @@ export const DiscordTTS = async function DiscordTTS(token: string, channelId: st
 		return { error: "Failed to upload to Discord: " + e.message };
 	}
 };
-
 export const infoTwitterUser = async function infoTwitterUser(que: string, refresh_auth?: boolean): Promise<any> {
 	if (!que) return null;
 	if (refresh_auth || !twitterAuth || !twitterObj?.UserByScreenName || !twitterObj?.UserTweets) {
@@ -8028,7 +8116,6 @@ export const infoTwitterUser = async function infoTwitterUser(que: string, refre
 		return null;
 	}
 };
-
 export const infoTwitterTweet = async function infoTwitterTweet(que: string, refresh_auth?: boolean): Promise<any> {
 	if (!que) return null;
 	if (refresh_auth || !twitterAuth || !twitterObj?.TweetResultByRestId) {
@@ -8079,7 +8166,6 @@ export const infoTwitterTweet = async function infoTwitterTweet(que: string, ref
 		return null;
 	}
 };
-
 export const robloxGames = async function robloxGames(que: string) {
 	if (!que) return null;
 
@@ -8114,7 +8200,6 @@ export const robloxGames = async function robloxGames(que: string) {
 		return null;
 	}
 };
-
 export const YTChannel = async function YTChannel(que: string) {
 	if (!que) return null;
 	try {
@@ -8202,7 +8287,6 @@ export const YTChannel = async function YTChannel(que: string) {
 		return null;
 	}
 };
-
 export const robloxAudio = async function robloxAudio(que: string) {
 	if (!que) return null;
 
@@ -8316,7 +8400,6 @@ export const robloxAudio = async function robloxAudio(que: string) {
 		return null;
 	}
 };
-
 export const RobloxUsers = async function RobloxUsers(que: string) {
 	if (!que) return null;
 	const hcSession = new HttpcloakSession({ timeout: 30 });
@@ -8675,7 +8758,6 @@ export const RobloxUsers = async function RobloxUsers(que: string) {
 		} catch {}
 	}
 };
-
 // Have TLS Fingerprint, require http2 or above
 // Recommended using Firefox UA as it's get less bot signal
 export const Bandcamp = async function Bandcamp(que: string) {
@@ -8713,7 +8795,6 @@ export const Bandcamp = async function Bandcamp(que: string) {
 		return null;
 	}
 };
-
 export const Capcut = async function Capcut(que: string, limit_number: number = 1) {
 	if (!que) return null;
 
@@ -8772,16 +8853,6 @@ export const Capcut = async function Capcut(que: string, limit_number: number = 
 		return null;
 	}
 };
-
-const REDDIT_SEARCH_MARK = 'data-testid="search-sdui-post"';
-const REDDIT_CTX_RE = /data-faceplate-tracking-context="([^"]+)"/g;
-const REDDIT_TITLE_RE = /<a data-testid="post-title" href="([^"]+)"/;
-const REDDIT_VOTES_RE = /<faceplate-number number="([^"]+)"[^>]*><\/faceplate-number> votes/;
-const REDDIT_COMMENTS_RE = /<faceplate-number number="([^"]+)"[^>]*><\/faceplate-number> comments/;
-const REDDIT_TIME_RE = /<faceplate-timeago[^>]*ts="([^"]+)"/;
-const REDDIT_THUMB_RE = /<(?:img|faceplate-img)[^>]*data-testid="search_post_thumbnail"[^>]*src="([^"]+)"/;
-const REDDIT_THUMB_CDN_RE = /<(?:img|faceplate-img)[^>]*src="(https:\/\/(?:preview\.redd\.it|external-preview\.redd\.it|i\.redd\.it|b\.thumbs\.redditmedia\.com)[^"]*)"/;
-
 export const parseModernRedditSearch = (html: string) => {
 	const entries: any[] = [];
 	let pos = html.indexOf(REDDIT_SEARCH_MARK);
@@ -8822,13 +8893,6 @@ export const parseModernRedditSearch = (html: string) => {
 	}
 	return entries;
 };
-
-const REDDIT_LISTING_TAG_RE = /<shreddit-post\b([^>]*)>/g;
-const REDDIT_LISTING_ATTR_RE = /([\w-]+)(?:="([^"]*)")?/g;
-const REDDIT_LISTING_ID_RE = /^t[135]_[a-z0-9]+$/;
-const REDDIT_SUB_PREFIX_RE = /^r\/(.+)$/;
-const REDDIT_NUM_RE = /^[+-]?\d+(\.\d+)?$/;
-
 export const parseModernRedditListing = (html: string) => {
 	const entries: any[] = [];
 	REDDIT_LISTING_TAG_RE.lastIndex = 0;
@@ -8878,7 +8942,6 @@ export const parseModernRedditListing = (html: string) => {
 	}
 	return entries;
 };
-
 export const redditSubreddit = async function redditSubreddit(que: string, refresh_auth: boolean = false) {
 	if (!que) return null;
 
@@ -8916,7 +8979,6 @@ export const redditSubreddit = async function redditSubreddit(que: string, refre
 		return null;
 	}
 };
-
 export const RedditPost = async (url: string, refresh_auth: boolean = false): Promise<any> => {
 	if (!url) return null;
 
@@ -8967,7 +9029,6 @@ export const RedditPost = async (url: string, refresh_auth: boolean = false): Pr
 		return null;
 	}
 };
-
 const collectListingData = (listing: any): any[] => {
 	if (Array.isArray(listing)) {
 		const out: any[] = [];
@@ -8983,10 +9044,6 @@ const collectListingData = (listing: any): any[] => {
 	}
 	return out;
 };
-
-const REDDIT_ATTR_RE = /([\w-]+)(?:="([^"]*)")?/g;
-const REDDIT_IMG_URL_RE = /https?:\/\/[^\s"'<>]+/g;
-
 const parseRedditTagAttrs = (tag: string): Record<string, string> => {
 	const attrs: Record<string, string> = {};
 	REDDIT_ATTR_RE.lastIndex = 0;
@@ -8997,7 +9054,6 @@ const parseRedditTagAttrs = (tag: string): Record<string, string> => {
 	}
 	return attrs;
 };
-
 const extractRedditImages = (html: string): string[] => {
 	const primary: string[] = [];
 	const preview: string[] = [];
@@ -9029,7 +9085,6 @@ const extractRedditImages = (html: string): string[] => {
 	}
 	return primary.length ? primary : preview;
 };
-
 const parseRedditShredditHtml = (html: string) => {
 	const postTag = /<shreddit-post\b([^>]*)>/i.exec(html)?.[1] || "";
 	const postAttrs = parseRedditTagAttrs(postTag);
@@ -9066,7 +9121,6 @@ const parseRedditShredditHtml = (html: string) => {
 		images: extractRedditImages(html),
 	};
 };
-
 const parseRedditRss = (xml: string) => {
 	const entry = /<entry>([\s\S]*?)<\/entry>/i.exec(xml)?.[1] || "";
 	const title = /<title>([\s\S]*?)<\/title>/i.exec(entry)?.[1] || "";
@@ -9081,10 +9135,6 @@ const parseRedditRss = (xml: string) => {
 		images: extractRedditImages(decodedContent),
 	};
 };
-
-let redgifsToken = "";
-let redgifsTokenExpiry = 0;
-
 const getRedgifsToken = async (): Promise<string> => {
 	if (redgifsToken && Date.now() < redgifsTokenExpiry) return redgifsToken;
 	try {
@@ -9111,7 +9161,6 @@ const getRedgifsToken = async (): Promise<string> => {
 		return "";
 	}
 };
-
 const fetchRedgifs = async (id: string): Promise<{ media: string | null; poster: string | null }> => {
 	for (let attempt = 0; attempt < 2; attempt++) {
 		const token = await getRedgifsToken();
@@ -9143,7 +9192,6 @@ const fetchRedgifs = async (id: string): Promise<{ media: string | null; poster:
 	}
 	return { media: null, poster: null };
 };
-
 export const RedditDownload = async (url: string, refresh_auth: boolean = false): Promise<any> => {
 	if (!url) return null;
 	try {
@@ -9306,7 +9354,6 @@ export const RedditDownload = async (url: string, refresh_auth: boolean = false)
 		return null;
 	}
 };
-
 export const redditMedia = async function redditMedia(que: string, refresh_auth: boolean = false) {
 	if (!que) return null;
 
@@ -9368,7 +9415,6 @@ export const redditMedia = async function redditMedia(que: string, refresh_auth:
 		return null;
 	}
 };
-
 // Have TLS Fingerprint, require http2 or above
 export const instagramUser = async function instagramUser(que: string) {
 	if (!que) return null;
@@ -9513,7 +9559,6 @@ export const instagramUser = async function instagramUser(que: string) {
 		return null;
 	}
 };
-
 const instagramShortcodeToId = function instagramShortcodeToId(shortcode: string): string | null {
 	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 	let id = BigInt(0);
@@ -9524,7 +9569,6 @@ const instagramShortcodeToId = function instagramShortcodeToId(shortcode: string
 	}
 	return id.toString();
 };
-
 const instagramFindMediaNode = function instagramFindMediaNode(node: any): any {
 	if (!node || typeof node !== "object") return undefined;
 	if (typeof node.xig_polaris_media !== "undefined") return node.xig_polaris_media;
@@ -9541,7 +9585,6 @@ const instagramFindMediaNode = function instagramFindMediaNode(node: any): any {
 	}
 	return undefined;
 };
-
 export const InstagramVideo = async function InstagramVideo(que: string) {
 	if (!que) return null;
 	let shareResolvedUrl = que;
@@ -9684,7 +9727,6 @@ export const InstagramVideo = async function InstagramVideo(que: string) {
 		return null;
 	}
 };
-
 // --- Social download helpers (share-link aware) ---
 
 const resolveShareUrl = async function resolveShareUrl(url: string): Promise<string> {
@@ -9708,7 +9750,6 @@ const resolveShareUrl = async function resolveShareUrl(url: string): Promise<str
 		return url;
 	}
 };
-
 const tiktokFetchItemStruct = async function tiktokFetchItemStruct(url: string, wafRetried: boolean = false): Promise<any> {
 	let finalUrl = url;
 	if (/v[mt]\.tiktok\.com|tiktok\.com\/t\//.test(url)) {
@@ -9780,7 +9821,6 @@ const tiktokFetchItemStruct = async function tiktokFetchItemStruct(url: string, 
 	if (lastError) console.error(lastError);
 	return { error: "Can't process this due to WAF Challenge" };
 };
-
 const tiktokCollectImages = function tiktokCollectImages(videoDetail: any): string[] {
 	const urls: string[] = [];
 	const seen = new Set<string>();
@@ -9812,7 +9852,6 @@ const tiktokCollectImages = function tiktokCollectImages(videoDetail: any): stri
 	}
 	return urls.slice(0, 10);
 };
-
 export const TiktokPhoto = async function TiktokPhoto(url: string) {
 	if (!url) return null;
 	try {
@@ -9826,7 +9865,6 @@ export const TiktokPhoto = async function TiktokPhoto(url: string) {
 		return null;
 	}
 };
-
 const instagramResolveShortcode = async function instagramResolveShortcode(que: string): Promise<string | null> {
 	let url = que;
 	if (/instagram\.com\/share\//.test(que)) url = await resolveShareUrl(que);
@@ -9842,7 +9880,6 @@ const instagramResolveShortcode = async function instagramResolveShortcode(que: 
 		return null;
 	}
 };
-
 const instagramFetchMedia = async function instagramFetchMedia(shortcode: string, originalUrl: string): Promise<any> {
 	const mediaId = instagramShortcodeToId(shortcode);
 	if (!keyInstagram?.lsd) {
@@ -9944,7 +9981,6 @@ const instagramFetchMedia = async function instagramFetchMedia(shortcode: string
 	}
 	return null;
 };
-
 const instagramCollectImages = function instagramCollectImages(media: any): string[] {
 	const urls: string[] = [];
 	const seen = new Set<string>();
@@ -9982,7 +10018,6 @@ const instagramCollectImages = function instagramCollectImages(media: any): stri
 	push(media?.shortcode_media?.image_versions2?.candidates?.[0]?.url);
 	return urls.slice(0, 10);
 };
-
 export const InstagramPhoto = async function InstagramPhoto(que: string) {
 	if (!que) return null;
 	try {
@@ -9999,7 +10034,6 @@ export const InstagramPhoto = async function InstagramPhoto(que: string) {
 		return null;
 	}
 };
-
 const resolveThreadsShare = async function resolveThreadsShare(url: string): Promise<string> {
 	const session = new HttpcloakSession({ timeout: 30 });
 	try {
@@ -10020,7 +10054,6 @@ const resolveThreadsShare = async function resolveThreadsShare(url: string): Pro
 		} catch {}
 	}
 };
-
 const threadsResolveCode = async function threadsResolveCode(que: string): Promise<string | null> {
 	let url = que;
 	if (/\/share\//.test(que)) {
@@ -10035,7 +10068,6 @@ const threadsResolveCode = async function threadsResolveCode(que: string): Promi
 		return null;
 	}
 };
-
 const threadsFetchEmbed = async function threadsFetchEmbed(code: string): Promise<any> {
 	const req = await fetch(`https://www.threads.com/@/post/${code}/embed?_fb_noscript=1`, {
 		headers: {
@@ -10063,7 +10095,6 @@ const threadsFetchEmbed = async function threadsFetchEmbed(code: string): Promis
 	}
 	return { video: video || null, images: images.slice(0, 10) };
 };
-
 export const ThreadsVideo = async function ThreadsVideo(que: string) {
 	if (!que) return null;
 	try {
@@ -10080,7 +10111,6 @@ export const ThreadsVideo = async function ThreadsVideo(que: string) {
 		return null;
 	}
 };
-
 export const ThreadsPhoto = async function ThreadsPhoto(que: string) {
 	if (!que) return null;
 	try {
@@ -10099,7 +10129,6 @@ export const ThreadsPhoto = async function ThreadsPhoto(que: string) {
 		return null;
 	}
 };
-
 const twitterResolveId = async function twitterResolveId(que: string): Promise<string | null> {
 	const direct = String(que).match(/\/status\/(\d+)/)?.[1];
 	if (direct) return direct;
@@ -10109,7 +10138,6 @@ const twitterResolveId = async function twitterResolveId(que: string): Promise<s
 	}
 	return null;
 };
-
 const twitterFetchSyndication = async function twitterFetchSyndication(id: string): Promise<any> {
 	const pul = await fetch(`https://cdn.syndication.twimg.com/tweet-result?id=${encodeURIComponent(id)}&lang=en&token=abc`, {
 		headers: commonHeaders,
@@ -10125,7 +10153,6 @@ const twitterFetchSyndication = async function twitterFetchSyndication(id: strin
 	if (data?.tombstone?.text?.text) return { error: data.tombstone.text.text };
 	return { data };
 };
-
 const twitterCollectImages = function twitterCollectImages(root: any): string[] {
 	const urls: string[] = [];
 	const push = (u: any) => {
@@ -10167,7 +10194,6 @@ const twitterCollectImages = function twitterCollectImages(root: any): string[] 
 	collectSource(root?.quoted_tweet);
 	return urls.slice(0, 10);
 };
-
 const twitterPickVideo = function twitterPickVideo(root: any): string | null {
 	const pick = (variants: any): string | null => {
 		if (!Array.isArray(variants) || !variants.length) return null;
@@ -10187,7 +10213,6 @@ const twitterPickVideo = function twitterPickVideo(root: any): string | null {
 	} catch {}
 	return pick(root?.quoted_tweet?.video?.variants);
 };
-
 export const TwitterVideo = async function TwitterVideo(que: string) {
 	if (!que) return null;
 	try {
@@ -10203,7 +10228,6 @@ export const TwitterVideo = async function TwitterVideo(que: string) {
 		return null;
 	}
 };
-
 export const TwitterPhoto = async function TwitterPhoto(que: string) {
 	if (!que) return null;
 	try {
@@ -10219,7 +10243,6 @@ export const TwitterPhoto = async function TwitterPhoto(que: string) {
 		return null;
 	}
 };
-
 const facebookExtractNodeId = function facebookExtractNodeId(url: string): string | null {
 	try {
 		const u = new URL(url);
@@ -10239,7 +10262,6 @@ const facebookExtractNodeId = function facebookExtractNodeId(url: string): strin
 		return null;
 	}
 };
-
 const facebookFetchMedia = async function facebookFetchMedia(nodeId: string): Promise<any> {
 	for (let attempt = 0; attempt < 2; attempt++) {
 		if (!keyInstagram?.lsd) {
@@ -10290,7 +10312,6 @@ const facebookFetchMedia = async function facebookFetchMedia(nodeId: string): Pr
 	}
 	return null;
 };
-
 export const FacebookVideo = async function FacebookVideo(que: string) {
 	if (!que) return null;
 	try {
@@ -10320,7 +10341,6 @@ export const FacebookVideo = async function FacebookVideo(que: string) {
 		return null;
 	}
 };
-
 export const FacebookPhoto = async function FacebookPhoto(que: string) {
 	if (!que) return null;
 	try {
@@ -10341,7 +10361,6 @@ export const FacebookPhoto = async function FacebookPhoto(que: string) {
 		return null;
 	}
 };
-
 export async function googleImageReverse(url: string) {
 	const warn = { _warning: "This endpoint is highly protected anti-bot" };
 	if (!url || !HTTP_URL_RE.test(url)) return null;
@@ -10381,22 +10400,12 @@ export async function googleImageReverse(url: string) {
 		return null;
 	}
 }
-
-// ── Google Lens (web) reverse image search ───────────────────────────────────
-
-const LENS_MAX_IMAGE_BYTES = 10 * 1024 * 1024;
-const LENS_DOWNLOAD_TIMEOUT = 20000;
-
-const lensJar = googleTrustJar;
-
 const mergeLensCookies = (res: Response): void => mergeGoogleTrust(res);
-
 const lensBrowserHeaders = (extra?: Record<string, string>): Record<string, string> => ({
 	...commonHeaders,
 	Referer: "https://www.google.com/",
 	...extra,
 });
-
 const warmLensCookies = async (): Promise<void> => {
 	const jar = lensJar();
 	for (const url of ["https://www.google.com/", "https://lens.google.com/"]) {
@@ -10411,7 +10420,6 @@ const warmLensCookies = async (): Promise<void> => {
 		} catch {}
 	}
 };
-
 // a challenge from a result page. Note: never match "/sorry/" on the body —
 const isLensBlocked = (html: string, finalUrl = ""): boolean => {
 	if (!html) return true;
@@ -10419,7 +10427,6 @@ const isLensBlocked = (html: string, finalUrl = ""): boolean => {
 	if (html.includes("unusual traffic") || html.includes("Our systems have detected")) return true;
 	return false;
 };
-
 const downloadLensImage = async (
 	url: string,
 ): Promise<{
@@ -10488,7 +10495,6 @@ const downloadLensImage = async (
 		return null;
 	}
 };
-
 const buildLensMultipart = (
 	image: {
 		bytes: Buffer;
@@ -10512,16 +10518,13 @@ const buildLensMultipart = (
 		contentType: `multipart/form-data; boundary=${boundary}`,
 	};
 };
-
 const parseLensDimensions = (): { w: number; h: number } => {
 	return { w: 1168, h: 709 };
 };
-
 const lensUploadUrl = (): string => {
 	const vp = parseLensDimensions();
 	return `https://lens.google.com/v3/upload?ep=gsbubb&st=${Date.now()}&authuser=0&hl=us&vpw=${vp.w}&vph=${vp.h}`;
 };
-
 const postLensUpload = async (
 	image: {
 		bytes: Buffer;
@@ -10570,7 +10573,6 @@ const postLensUpload = async (
 		rateLimited: false,
 	};
 };
-
 const renderLensResults = async (location: string): Promise<{ html: string; ok: boolean }> => {
 	try {
 		const native = await fetch(location, {
@@ -10608,16 +10610,10 @@ const renderLensResults = async (location: string): Promise<{ html: string; ok: 
 		return { html: "", ok: false };
 	}
 };
-
 // Lens result extraction: both JSON.parsed, no regex scraping of URLs/titles.
 
 const lensUnescapeJs = (s: string): string => s.replace(/\\u([0-9a-fA-F]{4})/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16))).replace(/\\\//g, "/");
-
 const normLensPage = (u: string): string => u.replace(/\/$/, "");
-
-const LENS_QUERY_IMG_RE = /<img\b[^>]*\bsrc="([^"]*)"[^>]*>/g;
-const LENS_IMG_URL_RE = /^https:\/\/lens\.usercontent\.google\.com\/image\?/;
-
 export const extractLensQueryImage = (html: string): string => {
 	LENS_QUERY_IMG_RE.lastIndex = 0;
 	let m: RegExpExecArray | null;
@@ -10628,9 +10624,6 @@ export const extractLensQueryImage = (html: string): string => {
 	return "";
 };
 const normLensText = (s: string): string => s.replace(/\s+/g, " ").trim();
-
-const LENS_GOTO_RE = /<a\b[^>]*\bhref="\/goto\?url=([A-Za-z0-9_-]+)"[^>]*>([\s\S]*?)<\/a>/g;
-
 export const extractLensTracking = (html: string): Map<string, string> => {
 	const map = new Map<string, string>();
 	LENS_GOTO_RE.lastIndex = 0;
@@ -10642,7 +10635,6 @@ export const extractLensTracking = (html: string): Map<string, string> => {
 	}
 	return map;
 };
-
 const extractLensEntries = (html: string): any[][] => {
 	const js = lensUnescapeJs(html);
 	const out: any[][] = [];
@@ -10674,7 +10666,6 @@ const extractLensEntries = (html: string): any[][] => {
 	}
 	return out;
 };
-
 export const parseLensResults = (html: string): any[] => {
 	const tracking = extractLensTracking(html);
 	const data: any[] = [];
@@ -10718,7 +10709,6 @@ export const parseLensResults = (html: string): any[] => {
 
 	return data;
 };
-
 export async function googleLensReverseUpload(url: string) {
 	if (!url || !HTTP_URL_RE.test(url)) return null;
 
@@ -10769,7 +10759,6 @@ export async function googleLensReverseUpload(url: string) {
 		return null;
 	}
 }
-
 export const infoThreadUser = async function infoThreadUser(que: string) {
 	if (!que) return null;
 
@@ -10920,7 +10909,6 @@ export const infoThreadUser = async function infoThreadUser(que: string) {
 		return null;
 	}
 };
-
 export const Tenor = async function Tenor(que: string, type?: string) {
 	if (!que) return null;
 
@@ -10992,7 +10980,6 @@ export const Tenor = async function Tenor(que: string, type?: string) {
 		return null;
 	}
 };
-
 export const infoTenor = async function infoTenor(url: string) {
 	if (!url) return null;
 
@@ -11032,7 +11019,6 @@ export const infoTenor = async function infoTenor(url: string) {
 		return null;
 	}
 };
-
 export const infoGiphy = async function infoGiphy(url: string, refresh_auth: boolean = false) {
 	if (!url) return null;
 
@@ -11094,7 +11080,6 @@ export const infoGiphy = async function infoGiphy(url: string, refresh_auth: boo
 		return null;
 	}
 };
-
 export const GiphyAPI = async function GiphyAPI(que: string, type?: string, refresh_auth: boolean = false) {
 	if (!que) return null;
 
@@ -11156,7 +11141,6 @@ export const GiphyAPI = async function GiphyAPI(que: string, type?: string, refr
 		return null;
 	}
 };
-
 export async function googleWeather(query: string): Promise<any> {
 	if (!query) return null;
 
@@ -11216,7 +11200,6 @@ export async function googleWeather(query: string): Promise<any> {
 		return null;
 	}
 }
-
 export async function DriftProfile(query: string): Promise<any> {
 	if (!query) return null;
 	const username = query.split(/[?#]/)[0].split("/").filter(Boolean).pop();
@@ -11482,7 +11465,6 @@ export async function DriftProfile(query: string): Promise<any> {
 		return null;
 	}
 }
-
 export async function PatreonProfile(query: string): Promise<any> {
 	if (!query) return null;
 	const username = query.split(/[?#]/)[0].split("/").filter(Boolean).pop();
@@ -11534,7 +11516,6 @@ export async function PatreonProfile(query: string): Promise<any> {
 		return null;
 	}
 }
-
 export async function SaweriaProfile(query: string, refresh_auth: boolean = false): Promise<any> {
 	if (!query) return null;
 	const username = query.split(/[?#]/)[0].split("/").filter(Boolean).pop();
@@ -11582,7 +11563,6 @@ export async function SaweriaProfile(query: string, refresh_auth: boolean = fals
 		return null;
 	}
 }
-
 export async function TrakteerProfile(query: string): Promise<any> {
 	if (!query) return null;
 	const username = query.split(/[?#]/)[0].split("/").filter(Boolean).pop();
@@ -11632,7 +11612,6 @@ export async function TrakteerProfile(query: string): Promise<any> {
 		return null;
 	}
 }
-
 export async function SociaBuzzProfile(query: string): Promise<any> {
 	if (!query) return null;
 	const username = query.split(/[?#]/)[0].split("/").filter(Boolean).pop();
@@ -11670,7 +11649,6 @@ export async function SociaBuzzProfile(query: string): Promise<any> {
 		return null;
 	}
 }
-
 export async function GunsProfile(query: string): Promise<any> {
 	if (!query) return null;
 	const username = query.split(/[?#]/)[0].split("/").filter(Boolean).pop()?.trim();
@@ -11814,7 +11792,6 @@ export async function GunsProfile(query: string): Promise<any> {
 		return null;
 	}
 }
-
 export async function RageProfile(query: string): Promise<any> {
 	if (!query) return null;
 	const username = query.split(/[?#]/)[0].split("/").filter(Boolean).pop();
@@ -11937,7 +11914,6 @@ export async function RageProfile(query: string): Promise<any> {
 		return null;
 	}
 }
-
 export async function HauntProfile(query: string): Promise<any> {
 	if (!query) return null;
 	const username = query.split(/[?#]/)[0].split("/").filter(Boolean).pop();
@@ -12293,7 +12269,6 @@ export async function HauntProfile(query: string): Promise<any> {
 		return null;
 	}
 }
-
 function formatDiscordApplicationInstallParams(params: any) {
 	if (!params || typeof params !== "object") return params;
 	const formatted = { ...params };
@@ -12306,15 +12281,12 @@ function formatDiscordApplicationInstallParams(params: any) {
 	}
 	return formatted;
 }
-
 function formatDiscordApiError(req: { status: number; statusText: string }, data: any) {
 	return { status: req.status, statusText: req.statusText, data };
 }
-
 function discordCdnExtension(hash: string) {
 	return hash.startsWith("a_") ? "gif" : "png";
 }
-
 function formatDiscordUser(user: any) {
 	if (!user || typeof user !== "object") return user;
 	const formatted = { ...user };
@@ -12331,7 +12303,6 @@ function formatDiscordUser(user: any) {
 
 	return formatted;
 }
-
 function formatDiscordGuild(guild: any) {
 	if (!guild || typeof guild !== "object") return guild;
 	const formatted = { ...guild };
@@ -12372,7 +12343,6 @@ function formatDiscordGuild(guild: any) {
 
 	return formatted;
 }
-
 function formatDiscordDiscovery(discovery: any) {
 	if (!discovery || typeof discovery !== "object") return discovery;
 	return {
@@ -12380,7 +12350,6 @@ function formatDiscordDiscovery(discovery: any) {
 		guild: formatDiscordGuild(discovery.guild),
 	};
 }
-
 function formatDiscordApplication(app: any) {
 	if (!app || typeof app !== "object") return app;
 	const formatted = { ...app };
@@ -12470,7 +12439,6 @@ function formatDiscordApplication(app: any) {
 
 	return formatted;
 }
-
 function resolvePermissions(permissions: string | bigint | null | undefined): string[] {
 	if (!permissions) return [];
 	const p = typeof permissions === "string" ? BigInt(permissions) : permissions;
@@ -12487,7 +12455,6 @@ function resolvePermissions(permissions: string | bigint | null | undefined): st
 	}
 	return resolved;
 }
-
 function getMemberPermissions(
 	member: any,
 	rolesData: any[],
@@ -12526,7 +12493,6 @@ function getMemberPermissions(
 		},
 	};
 }
-
 const getSnowflakeDate = (id: string) => {
 	try {
 		return Math.floor(Number((BigInt(id) >> 22n) + 1420070400000n) / 1000);
@@ -12534,7 +12500,6 @@ const getSnowflakeDate = (id: string) => {
 		return null;
 	}
 };
-
 async function discordListCache(token: string, url: string, headers: any): Promise<DiscordListCacheValue> {
 	const key = `${token}:${url}`;
 	const now = Date.now();
@@ -12574,11 +12539,9 @@ async function discordListCache(token: string, url: string, headers: any): Promi
 		delete discordListCacheFetches[key];
 	}
 }
-
 function discordListMembersCacheKey(token: string, guildId: string) {
 	return `${token}:guild:${guildId}:members:all`;
 }
-
 function getDiscordListMembersCache(token: string, guildId: string): any[] | null {
 	const key = discordListMembersCacheKey(token, guildId);
 	const cached = discordObj[key];
@@ -12591,7 +12554,6 @@ function getDiscordListMembersCache(token: string, guildId: string): any[] | nul
 
 	return Array.isArray(cached.value.data) ? cached.value.data : null;
 }
-
 function getDiscordListMembersPartialCache(token: string, guildId: string): any[] | null {
 	const key = discordListMembersCacheKey(token, guildId);
 	const cached = discordListMemberPartialObj[key];
@@ -12604,7 +12566,6 @@ function getDiscordListMembersPartialCache(token: string, guildId: string): any[
 
 	return Array.isArray(cached.value.data) ? cached.value.data : null;
 }
-
 async function discordListMembersCache(token: string, guildId: string, headers: any) {
 	const cacheKey = discordListMembersCacheKey(token, guildId);
 	if (getDiscordListMembersCache(token, guildId)) return;
@@ -12638,7 +12599,6 @@ async function discordListMembersCache(token: string, guildId: string, headers: 
 	};
 	delete discordListMemberPartialObj[cacheKey];
 }
-
 function discordListMembersCacheLater(token: string, guildId: string, headers: any) {
 	const cacheKey = discordListMembersCacheKey(token, guildId);
 	if (getDiscordListMembersCache(token, guildId) || discordListMemberFetches[cacheKey]) return;
@@ -12649,7 +12609,6 @@ function discordListMembersCacheLater(token: string, guildId: string, headers: a
 			delete discordListMemberFetches[cacheKey];
 		});
 }
-
 async function ensureDiscordListMembersCache(token: string, guildId: string, headers: any): Promise<any[] | null> {
 	const cacheKey = discordListMembersCacheKey(token, guildId);
 	const cached = getDiscordListMembersCache(token, guildId);
@@ -12662,7 +12621,6 @@ async function ensureDiscordListMembersCache(token: string, guildId: string, hea
 	await discordListMemberFetches[cacheKey];
 	return getDiscordListMembersCache(token, guildId);
 }
-
 export const DiscordInfoMember = async (token: string, userId: string, guildId?: string) => {
 	if (!token || token === "null") return { error: "Missing token" };
 	if (!userId) return { error: "Missing userId" };
@@ -12748,7 +12706,6 @@ export const DiscordInfoMember = async (token: string, userId: string, guildId?:
 		return { error: e.message || "Something just happened" };
 	}
 };
-
 function releaseDiscordPresenceClient(token: string, entry: DiscordPresenceClientEntry) {
 	entry.active = Math.max(0, entry.active - 1);
 	if (entry.active > 0) return;
@@ -12764,7 +12721,6 @@ function releaseDiscordPresenceClient(token: string, entry: DiscordPresenceClien
 	}, DISCORD_PRESENCE_IDLE_MS);
 	entry.timer.unref?.();
 }
-
 async function acquireDiscordPresenceClient(token: string): Promise<DiscordPresenceClientEntry> {
 	for (let attempt = 0; attempt < 2; attempt++) {
 		const existing = discordPresenceClients.get(token);
@@ -12852,7 +12808,6 @@ async function acquireDiscordPresenceClient(token: string): Promise<DiscordPrese
 	}
 	throw new Error("Failed to connect Discord presence client");
 }
-
 export const DiscordInfoMemberPresence = async (token: string, userId: string, guildId: string) => {
 	if (!token || token === "null") return { error: "Missing token" };
 	if (!userId) return { error: "Missing userId" };
@@ -12939,7 +12894,6 @@ export const DiscordInfoMemberPresence = async (token: string, userId: string, g
 		if (entry) releaseDiscordPresenceClient(token, entry);
 	}
 };
-
 export const DiscordInfoApp = async (token: string | null, botId: string) => {
 	if (!botId) return { error: "Missing botId" };
 
@@ -13075,7 +13029,6 @@ export const DiscordInfoApp = async (token: string | null, botId: string) => {
 		return { error: e.message || "Something just happened" };
 	}
 };
-
 export const DiscordInfoClient = async (token: string | null) => {
 	if (!token) return { error: "Missing token" };
 
@@ -13124,7 +13077,6 @@ export const DiscordInfoClient = async (token: string | null) => {
 		return { error: e.message || "Something just happened" };
 	}
 };
-
 export const DiscordListMember = async (token: string, guildId: string, limit: number = 10, type: string = "all", permission: string = "all") => {
 	if (!token || token === "null") return { error: "Missing token" };
 	if (!guildId) return { error: "Missing guildId" };
@@ -13312,7 +13264,6 @@ export const DiscordListMember = async (token: string, guildId: string, limit: n
 		return { error: e.message || "Something just happened" };
 	}
 };
-
 export const DiscordListMemberRole = async (token: string, guildId: string, roleId: string, type: string = "all", permission: string = "all") => {
 	if (!token || token === "null") return { error: "Missing token" };
 	if (!guildId) return { error: "Missing guildId" };
@@ -13434,7 +13385,6 @@ export const DiscordListMemberRole = async (token: string, guildId: string, role
 		return { error: e.message || "Something just happened" };
 	}
 };
-
 export const DiscordListRole = async (token: string, guildId: string, limit: number = 10, type: string = "all", permission: string = "all") => {
 	if (!token || token === "null") return { error: "Missing token" };
 	if (!guildId) return { error: "Missing guildId" };
@@ -13549,7 +13499,6 @@ export const DiscordListRole = async (token: string, guildId: string, limit: num
 		return { error: e.message || "Something just happened" };
 	}
 };
-
 export const DiscordListChannel = async (token: string, guildId: string, limit: number = 10, type: string = "all") => {
 	if (!token || token === "null") return { error: "Missing token" };
 	if (!guildId) return { error: "Missing guildId" };
@@ -13666,7 +13615,6 @@ export const DiscordListChannel = async (token: string, guildId: string, limit: 
 		return { error: e.message || "Something just happened" };
 	}
 };
-
 export const DiscordInfoServer = async (token: string, guildId: string) => {
 	if (!token || token === "null") return { error: "Missing token" };
 	if (!guildId) return { error: "Missing guildId" };
@@ -13852,9 +13800,6 @@ export const DiscordInfoServer = async (token: string, guildId: string) => {
 		return { error: e.message || "Something just happened" };
 	}
 };
-
-const stickerCache = new Map<string, any>();
-
 export const DiscordInfoSticker = async (token: string, q: string) => {
 	if (!token || token === "null") return { error: "Missing token" };
 	if (!q) return { error: "Missing sticker ID or URL" };
@@ -13953,15 +13898,6 @@ export const DiscordInfoSticker = async (token: string, q: string) => {
 		return { error: e.message || "Something just happened" };
 	}
 };
-
-type DiscordCreateStickerPayload = {
-	url: string;
-	name: string;
-	description?: string;
-	tags?: string;
-	reason?: string;
-};
-
 export const DiscordCreateSticker = async (token: string, guildId: string, payload: DiscordCreateStickerPayload) => {
 	if (!token || token === "null") return { error: "Missing token" };
 	if (!guildId) return { error: "Missing guildId" };
@@ -14094,7 +14030,6 @@ export const DiscordCreateSticker = async (token: string, guildId: string, paylo
 		return { error: e.message || "Something just happened" };
 	}
 };
-
 export const DiscordDeleteSticker = async (token: string, guildId: string, stickerId: string) => {
 	if (!token || token === "null") return { error: "Missing token" };
 	if (!guildId) return { error: "Missing guildId" };
@@ -14133,7 +14068,6 @@ export const DiscordDeleteSticker = async (token: string, guildId: string, stick
 		return { error: e.message || "Something just happened" };
 	}
 };
-
 const processDiscordMessage = async (m: any, token?: string) => {
 	if (!m) return m;
 
@@ -14225,7 +14159,6 @@ const processDiscordMessage = async (m: any, token?: string) => {
 
 	return m;
 };
-
 export const DiscordInfoMessages = async (token: string, channelId: string, sort: "asc" | "desc" = "desc", limit: number = 50) => {
 	if (!token || token === "null") return { error: "Missing token" };
 	if (!channelId) return { error: "Missing channelId" };
@@ -14272,7 +14205,6 @@ export const DiscordInfoMessages = async (token: string, channelId: string, sort
 		return { error: e.message || "Something just happened" };
 	}
 };
-
 export const DiscordInfoMessage = async (token: string, channelId: string, messageId: string) => {
 	if (!token || token === "null") return { error: "Missing token" };
 	if (!channelId) return { error: "Missing channelId" };
@@ -14309,7 +14241,6 @@ export const DiscordInfoMessage = async (token: string, channelId: string, messa
 		return { error: e.message || "Something just happened" };
 	}
 };
-
 export const DiscordInfoInvite = async (token: string | null, q: string, guildId?: string) => {
 	const match = q?.match(/(?:discord\.gg\/|discord\.com\/invite\/)([a-zA-Z0-9-]+)|^([a-zA-Z0-9-]+)$/);
 	const code = match?.[1] ?? match?.[2] ?? null;
@@ -14381,7 +14312,6 @@ export const DiscordInfoInvite = async (token: string | null, q: string, guildId
 		return { error: e.message || "Something just happened" };
 	}
 };
-
 export const DiscordListInvite = async (token: string, guildId: string, limit: number = 10, type: string = "all", authorId: string = "") => {
 	if (!token || token === "null") return { error: "Missing token" };
 	if (!guildId) return { error: "Missing guildId" };
@@ -14477,7 +14407,6 @@ export const DiscordListInvite = async (token: string, guildId: string, limit: n
 		return { error: e.message || "Something just happened" };
 	}
 };
-
 export const DiscordInfoChannel = async (token: string, channelId: string, guildId?: string) => {
 	if (!token || token === "null") return { error: "Missing token" };
 	if (!channelId) return { error: "Missing channelId" };
@@ -14541,7 +14470,6 @@ export const DiscordInfoChannel = async (token: string, channelId: string, guild
 		return { error: e.message || "Something just happened" };
 	}
 };
-
 export const DiscordInfoRole = async (token: string, roleId: string, guildId: string) => {
 	if (!token || token === "null") return { error: "Missing token" };
 	if (!roleId) return { error: "Missing roleId" };
@@ -14606,7 +14534,6 @@ export const DiscordInfoRole = async (token: string, roleId: string, guildId: st
 		return { error: e.message || "Something just happened" };
 	}
 };
-
 export const DiscordModifyRole = async (token: string, roleId: string, guildId: string, payload: any, reasonAudit?: string) => {
 	if (!token || token === "null") return { error: "Missing token" };
 	if (!roleId) return { error: "Missing roleId" };
@@ -14678,7 +14605,6 @@ export const DiscordModifyRole = async (token: string, roleId: string, guildId: 
 		return { error: e.message || "Something just happened" };
 	}
 };
-
 export const DiscordModifyChannel = async (token: string, channelId: string, payload: any, reasonAudit?: string) => {
 	if (!token || token === "null") return { error: "Missing token" };
 	if (!channelId) return { error: "Missing channelId" };
@@ -14749,7 +14675,6 @@ export const DiscordModifyChannel = async (token: string, channelId: string, pay
 		return { error: e.message || "Something just happened" };
 	}
 };
-
 export const DiscordCreateRole = async (token: string, guildId: string, payload: any, reasonAudit?: string) => {
 	if (!token || token === "null") return { error: "Missing token" };
 	if (!guildId) return { error: "Missing guildId" };
@@ -14792,7 +14717,6 @@ export const DiscordCreateRole = async (token: string, guildId: string, payload:
 		return { error: e.message || "Something just happened" };
 	}
 };
-
 export const DiscordListWebhooks = async (token: string, guildId: string, type: string = "all") => {
 	if (!token || token === "null") return { error: "Missing token" };
 	if (!guildId) return { error: "Missing guildId" };
@@ -14843,7 +14767,6 @@ export const DiscordListWebhooks = async (token: string, guildId: string, type: 
 		return { error: e.message || "Something just happened" };
 	}
 };
-
 export const ImgurPost = async (query: string, refresh_auth: boolean = false): Promise<any> => {
 	if (!query) return null;
 
@@ -14860,7 +14783,6 @@ export const ImgurPost = async (query: string, refresh_auth: boolean = false): P
 		return null;
 	}
 };
-
 export const Klipy = async function Klipy(que: string, type?: string) {
 	if (!que) return null;
 
@@ -14895,7 +14817,6 @@ export const Klipy = async function Klipy(que: string, type?: string) {
 		return null;
 	}
 };
-
 export const infoKlipy = async function infoKlipy(url: string) {
 	if (!url) return null;
 
@@ -14929,7 +14850,6 @@ export const infoKlipy = async function infoKlipy(url: string) {
 		return null;
 	}
 };
-
 export const TimezoneInfo = async function TimezoneInfo(q: string) {
 	if (!q) return { error: "Missing parameter 'q'" };
 
@@ -15076,7 +14996,6 @@ export const TimezoneInfo = async function TimezoneInfo(q: string) {
 		},
 	};
 };
-
 export const PatreonSearch = async (query: string): Promise<any> => {
 	if (!query) return null;
 
@@ -15098,7 +15017,6 @@ export const PatreonSearch = async (query: string): Promise<any> => {
 		return null;
 	}
 };
-
 export const Trakteer = async (query: string): Promise<any> => {
 	if (!query) return null;
 
@@ -15120,7 +15038,6 @@ export const Trakteer = async (query: string): Promise<any> => {
 		return null;
 	}
 };
-
 export const IMDB = async (query: string): Promise<any> => {
 	if (!query) return null;
 
@@ -15171,7 +15088,6 @@ export const IMDB = async (query: string): Promise<any> => {
 		return null;
 	}
 };
-
 export const DiscordVoice = async (token: string, guildId: string, action: string, payload: any) => {
 	if (action === "setstatus") {
 		const { channelId, content } = payload;
@@ -15402,7 +15318,6 @@ export const DiscordVoice = async (token: string, guildId: string, action: strin
 		return { error: e.json ?? { message: e.message } };
 	}
 };
-
 export const Audiomack = async function Audiomack(que: string, type: string = "songs", limits: number = 30): Promise<any> {
 	if (!que) return null;
 
@@ -15441,7 +15356,6 @@ export const Audiomack = async function Audiomack(que: string, type: string = "s
 		return null;
 	}
 };
-
 export const CrunchySearch = async function CrunchySearch(que: string, refresh_auth: boolean = false) {
 	if (!que) return null;
 
@@ -15480,7 +15394,6 @@ export const CrunchySearch = async function CrunchySearch(que: string, refresh_a
 		return null;
 	}
 };
-
 export const SafeBooru = async function SafeBooru(que: string) {
 	if (!que) return null;
 
@@ -15564,7 +15477,6 @@ export const SafeBooru = async function SafeBooru(que: string) {
 		return null;
 	}
 };
-
 export const Konachan = async function Konachan(que: string) {
 	if (!que) return null;
 
@@ -15611,7 +15523,6 @@ export const Konachan = async function Konachan(que: string) {
 		return null;
 	}
 };
-
 export const Rule34 = async function Rule34(que: string) {
 	if (!que) return null;
 
@@ -15752,7 +15663,6 @@ export const Rule34 = async function Rule34(que: string) {
 		return null;
 	}
 };
-
 export const Danbooru = async function Danbooru(que: string) {
 	if (!que) return null;
 
@@ -15838,7 +15748,6 @@ export const Danbooru = async function Danbooru(que: string) {
 		return null;
 	}
 };
-
 export const Tumblr = async (query: string): Promise<any> => {
 	if (!query) return null;
 
@@ -15869,7 +15778,6 @@ export const Tumblr = async (query: string): Promise<any> => {
 		return null;
 	}
 };
-
 export const googleImgSearch = async (query: string, sort: string = "relevance"): Promise<any> => {
 	if (!query) return null;
 
@@ -15921,7 +15829,6 @@ export const googleImgSearch = async (query: string, sort: string = "relevance")
 		return null;
 	}
 };
-
 export const googleImgSearchV2 = async (query: string, refresh_auth: boolean = false): Promise<any> => {
 	if (!query) return null;
 
@@ -15983,7 +15890,6 @@ export const googleImgSearchV2 = async (query: string, refresh_auth: boolean = f
 		return null;
 	}
 };
-
 export const googleSearch = async (query: string, refresh_auth: boolean = false): Promise<any> => {
 	if (!query) return null;
 
@@ -16050,22 +15956,7 @@ export const googleSearch = async (query: string, refresh_auth: boolean = false)
 		return null;
 	}
 };
-
-const googleWebUA = userAgentChrome;
-
-const googleWebJar = googleTrustJar;
-
 const mergeGoogleWebCookies = (res: Response): void => mergeGoogleTrust(res);
-
-const GOOGLE_BOX_RE = /<div[^>]*class="[^"]*\byuRUbf\b[^"]*"[^>]*>/g;
-const GOOGLE_HREF_RE = /<a[^>]*\bhref="([^"]+)"[^>]*>/;
-const GOOGLE_H3_RE = /<h3[^>]*>([\s\S]*?)<\/h3>/;
-const GOOGLE_ANCHOR_TEXT_RE = /<a[^>]*>([\s\S]*?)<\/a>/;
-const GOOGLE_SITE_RE = /<span[^>]*class="[^"]*\bVuuXrf\b[^"]*"[^>]*>([\s\S]*?)<\/span>/;
-const GOOGLE_SNIPPET_RE = /<div[^>]*class="[^"]*\bVwiC3b\b[^"]*"[^>]*>([\s\S]*?)<\/div>/;
-const GOOGLE_CITE_RE = /<cite[^>]*>([\s\S]*?)<\/cite>/;
-const GOOGLE_CITE_SEG_RE = /^[A-Za-z0-9\-_~.+%@$,;=!*'()]+$/;
-
 const citeUrlFromBox = (window: string): string | null => {
 	try {
 		const citeHtml = GOOGLE_CITE_RE.exec(window)?.[1] || "";
@@ -16086,11 +15977,6 @@ const citeUrlFromBox = (window: string): string | null => {
 		return null;
 	}
 };
-const GOOGLE_GOTO_RE = /^\/goto\?url=/;
-const GOOGLE_GOTO_HREF_RE = /<a[^>]*\bhref="(\/goto\?[^"]*)"/;
-const GOOGLE_DEFERRED_TBN_RE = /https:\/\/encrypted-tbn\d+\.gstatic\.com\/images\?q(?:=|\\u003d)tbn:[^"]+/;
-const GOOGLE_JSDATA_RE = /jsdata="[^"]*;[^;]*;([^;\s"]+)/;
-
 export const parseGoogleWebItems = (html: string): any[] => {
 	const raw: any[] = [];
 	GOOGLE_BOX_RE.lastIndex = 0;
@@ -16128,7 +16014,6 @@ export const parseGoogleWebItems = (html: string): any[] => {
 	}
 	return raw;
 };
-
 // Walk Google's inline var m wiz payload for ["/goto?url=...", title, snippet, ...] rows, not DOM classes.
 const extractGoogleWebM = (html: string): any | null => {
 	try {
@@ -16142,7 +16027,6 @@ const extractGoogleWebM = (html: string): any | null => {
 		return null;
 	}
 };
-
 const parseGoogleWebItemsFromJson = (html: string): any[] => {
 	const m = extractGoogleWebM(html);
 	if (!m) return [];
@@ -16167,7 +16051,6 @@ const parseGoogleWebItemsFromJson = (html: string): any[] => {
 	for (const key of Object.keys(m)) walk(m[key]);
 	return raw;
 };
-
 export const parseGoogleWebItemsSmart = (html: string): any[] => {
 	const domItems = parseGoogleWebItems(html);
 	const jsonItems = parseGoogleWebItemsFromJson(html);
@@ -16185,18 +16068,6 @@ export const parseGoogleWebItemsSmart = (html: string): any[] => {
 		};
 	});
 };
-
-type GoogleImageMeta = {
-	originalUrl?: string;
-	pageTitle?: string;
-	siteName?: string;
-	domain?: string;
-	pageUrl?: string;
-	language?: string;
-	aboutImageUrl?: string;
-	imageSize?: string;
-};
-
 // Google embeds image data in inline scripts as [...,{"2000":[..]}] with escaped chars.
 const unescapeGoogleImageData = (text: string): string =>
 	text
@@ -16204,7 +16075,6 @@ const unescapeGoogleImageData = (text: string): string =>
 		.replace(/\\u0026/g, "&")
 		.replace(/\\u003f/g, "?")
 		.replace(/\\\//g, "/");
-
 const extractJsonArrayAt = (text: string, start: number): string | null => {
 	let depth = 0;
 	let inString = false;
@@ -16226,7 +16096,6 @@ const extractJsonArrayAt = (text: string, start: number): string | null => {
 	}
 	return null;
 };
-
 const parseGoogleImageMeta = (html: string): { byToken: Map<string, GoogleImageMeta>; containers: string[] } => {
 	const meta = new Map<string, GoogleImageMeta>();
 	const containers = new Set<string>();
@@ -16274,7 +16143,6 @@ const parseGoogleImageMeta = (html: string): { byToken: Map<string, GoogleImageM
 	}
 	return { byToken: meta, containers: [...containers] };
 };
-
 // Tracking anchor precedes the card in raw HTML: use the last /goto href in the lookbehind.
 const findGoogleTrackingUrl = (html: string, cardStart: number, cardHtml: string): string => {
 	const own = GOOGLE_GOTO_HREF_RE.exec(cardHtml)?.[1];
@@ -16284,7 +16152,6 @@ const findGoogleTrackingUrl = (html: string, cardStart: number, cardHtml: string
 	for (const m of prefix.matchAll(/<a[^>]*\bhref="(\/goto\?[^"]*)"/g)) last = m[1];
 	return last ? `https://www.google.com${last}` : "";
 };
-
 // Deferred thumbnails: real cdn url lives in bootstrap payload, keyed by jsdata blob id.
 const findGoogleDeferredImage = (html: string, cardHtml: string): string => {
 	const key = GOOGLE_JSDATA_RE.exec(cardHtml)?.[1] || "";
@@ -16293,14 +16160,6 @@ const findGoogleDeferredImage = (html: string, cardHtml: string): string => {
 	const match = GOOGLE_DEFERRED_TBN_RE.exec(html.slice(at, at + 800))?.[0];
 	return match ? unescapeGoogleImageData(match) : "";
 };
-
-const GOOGLE_CARD_RE = /<div[^>]*\bjsname="PNoEC"[^>]*>/g;
-const GOOGLE_ATTR_RE = /(\w[\w-]*)="([^"]*)"/g;
-const GOOGLE_IMG_ENTRY_RE = /"([A-Za-z0-9_-]{10,})":\[(1,\[)?0,/g;
-const GOOGLE_SITE_SPAN_RE = /VYhLad[^>]*><span>([^<]*)</;
-
-const GOOGLE_IMAGE_HOST_RE = /^https?:\/\/(?:encrypted-tbn\d*\.gstatic\.com|.*\.googleusercontent\.com|.*\.ggpht\.com)/i;
-
 const fillGoogleImageInfo = (info: GoogleImageMeta, fields: any): void => {
 	if (!Array.isArray(fields)) return;
 	if (typeof fields[3] === "string") info.pageTitle = fields[3];
@@ -16323,7 +16182,6 @@ const fillGoogleImageInfo = (info: GoogleImageMeta, fields: any): void => {
 		}
 	}
 };
-
 const extractGoogleImageEntries = (
 	html: string,
 ): Array<{
@@ -16393,7 +16251,6 @@ const extractGoogleImageEntries = (
 	}
 	return out;
 };
-
 const googleImageEntryAgrees = (cardHtml: string, orig: string): boolean | null => {
 	const site = (GOOGLE_SITE_SPAN_RE.exec(cardHtml)?.[1] || "").toLowerCase().replace(/[^a-z0-9]/g, "");
 	let host = "";
@@ -16406,7 +16263,6 @@ const googleImageEntryAgrees = (cardHtml: string, orig: string): boolean | null 
 	if (host.includes(site) || site.includes(host.split(".")[0])) return true;
 	return host.split(".").some((p) => p.length > 3 && site.includes(p));
 };
-
 export const parseGoogleImageItems = (html: string): any[] => {
 	// Markup may rotate: positional pairing self-checks via the agreement gate with legacy fallback.
 	const { byToken } = parseGoogleImageMeta(html);
@@ -16533,7 +16389,6 @@ export const parseGoogleImageItems = (html: string): any[] => {
 	}
 	return raw;
 };
-
 const googleCloakLocation = (res: any): string => {
 	try {
 		const headers = res?.headers || {};
@@ -16543,7 +16398,6 @@ const googleCloakLocation = (res: any): string => {
 	} catch {}
 	return "";
 };
-
 const resolveGoogleWebUrls = async (raw: any[], limit = 10, urlKey = "url"): Promise<any[]> => {
 	const sliced = raw.slice(0, limit);
 	const resolveOne = async (item: any): Promise<string | null> => {
@@ -16609,12 +16463,8 @@ const resolveGoogleWebUrls = async (raw: any[], limit = 10, urlKey = "url"): Pro
 	});
 	return items;
 };
-
 const isGoogleWebChallenged = (html: string, finalUrl = "", imageSearch = false): boolean => finalUrl.includes("/sorry/") || html.includes("detected unusual traffic") || (html.includes("enablejs") && (imageSearch ? !html.includes('jsname="PNoEC"') : !html.includes("yuRUbf")));
-
 const isGoogleSafeSearchHidden = (html: string): boolean => /hidden by safesearch|disembunyikan oleh safesearch/i.test(html);
-const parGoogle = "&authuser=0&hl=en&gl=US&safeui=off&noredirect=1";
-
 // SafeSearch hides server-side; signed setprefs link flips safeui=off for this jar.
 // Returns items on bypass, [] when network-enforced, null when not a SafeSearch wall/no signature.
 const bypassGoogleSafeSearch = async (html: string, searchUrl: string, parse: (html: string) => any[] = parseGoogleWebItems, limit = 10, urlKey = "url"): Promise<any[] | null> => {
@@ -16653,14 +16503,6 @@ const bypassGoogleSafeSearch = async (html: string, searchUrl: string, parse: (h
 		return [];
 	}
 };
-
-// Chrome-fingerprint client: queries Google with solved cookies after bridge.
-const googleWebCloak = new HttpcloakSession({
-	preset: HttpcloakPreset.CHROME_LATEST_WINDOWS,
-	httpVersion: "h2",
-	timeout: 30,
-});
-
 const googleWebCloakSyncCookies = (): void => {
 	const jar = googleWebJar();
 	for (const part of jar.split("; ")) {
@@ -16680,7 +16522,6 @@ const googleWebCloakSyncCookies = (): void => {
 		}
 	}
 };
-
 const mergeGoogleCloakCookies = (cookies: any[] | undefined): void => {
 	if (!cookies?.length) return;
 	const record: Record<string, string> = {};
@@ -16700,11 +16541,6 @@ const mergeGoogleCloakCookies = (cookies: any[] | undefined): void => {
 	}
 	mergeGoogleTrustCookies(record);
 };
-
-const GOOGLE_WEB_CLOAK_CONCURRENCY = 3;
-let googleWebCloakActive = 0;
-const googleWebCloakQueue: Array<() => void> = [];
-
 const googleWebCloakAcquire = (): Promise<void> => {
 	if (googleWebCloakActive < GOOGLE_WEB_CLOAK_CONCURRENCY) {
 		googleWebCloakActive++;
@@ -16712,13 +16548,11 @@ const googleWebCloakAcquire = (): Promise<void> => {
 	}
 	return new Promise<void>((resolve) => googleWebCloakQueue.push(resolve));
 };
-
 const googleWebCloakRelease = (): void => {
 	const next = googleWebCloakQueue.shift();
 	if (next) next();
 	else googleWebCloakActive--;
 };
-
 const googleWebCloakGet = async (url: string): Promise<any> => {
 	await googleWebCloakAcquire();
 	try {
@@ -16731,7 +16565,6 @@ const googleWebCloakGet = async (url: string): Promise<any> => {
 		googleWebCloakRelease();
 	}
 };
-
 const googleWebCloakFetch = async (url: string, retryOn429 = true): Promise<{ html: string; finalUrl: string; status: number } | null> => {
 	for (let attempt = 0; attempt < 3; attempt++) {
 		try {
@@ -16747,7 +16580,6 @@ const googleWebCloakFetch = async (url: string, retryOn429 = true): Promise<{ ht
 	}
 	return null;
 };
-
 // Drives the bridge once to collect challenge cookies. Web results ship in the
 // first response, so the bridge stops at `domcontentloaded`; images wait for
 // `load` because their thumbnails are deferred until the DOM renders.
@@ -16768,9 +16600,6 @@ const googleWebSolve = async (url: string, imageSearch = false): Promise<any | n
 	}
 	return res;
 };
-
-let googleWebSolveInflight: Promise<any | null> | null = null;
-
 const googleWebSolveCold = async (url: string, imageSearch = false): Promise<any | null> => {
 	if (googleTrustIsFresh()) return null;
 	if (googleWebSolveInflight) {
@@ -16790,7 +16619,6 @@ const googleWebSolveCold = async (url: string, imageSearch = false): Promise<any
 		googleWebSolveInflight = null;
 	}
 };
-
 const googleWebSearchFor = async (query: string, url: string, parse: (html: string) => any[] = parseGoogleWebItemsSmart, limit = 10, urlKey = "url"): Promise<any> => {
 	if (!query) return null;
 
@@ -16849,16 +16677,8 @@ const googleWebSearchFor = async (query: string, url: string, parse: (html: stri
 		return null;
 	}
 };
-
 export const googleWebSearch = async (query: string): Promise<any> => googleWebSearchFor(query, `https://www.google.com/search?q=${encodeURIComponent(query)}&udm=web`);
-
 export const googleImgWebSearch = async (query: string): Promise<any> => googleWebSearchFor(query, `https://www.google.com/search?q=${encodeURIComponent(query)}&udm=2&tbm=isch&tbs=imgo:1`, parseGoogleImageItems, 100, "imageUrl");
-
-// ─── Yahoo search (web + image) ───────────────────────────────────────────────
-
-const YAHOO_WEB_RESULTS_RE = /<div class="dd[^"]*\balgo-sr\b[^"]*"[^>]*>/g;
-const YAHOO_IMAGE_TILE_RE = /<li class="[^"]*\btile\b[^"]*"[^>]*>/g;
-
 const yahooDecodeResultUrl = (href: string): string | null => {
 	if (!href) return null;
 	const ru = /\/RU=([^/]+)\//.exec(href)?.[1];
@@ -16872,12 +16692,10 @@ const yahooDecodeResultUrl = (href: string): string | null => {
 	}
 	return /^https?:\/\//i.test(href) ? href : null;
 };
-
 const yahooBlockText = (block: string, re: RegExp): string =>
 	decodeHTML((re.exec(block)?.[1] || "").replace(TAG_STRIP_RE, ""))
 		.replace(WS_COLLAPSE_RE, " ")
 		.trim();
-
 const yahooResultBlocks = (html: string, re: RegExp, sliceSize: number): string[] => {
 	re.lastIndex = 0;
 	const starts: number[] = [];
@@ -16885,7 +16703,6 @@ const yahooResultBlocks = (html: string, re: RegExp, sliceSize: number): string[
 	while ((m = re.exec(html))) starts.push(m.index);
 	return starts.map((s, i) => html.slice(s, i + 1 < starts.length ? starts[i + 1] : s + sliceSize));
 };
-
 // richAlgo blocks carry sitelinks: title, description, nested deep links.
 const yahooParseSitelinks = (block: string): any[] => {
 	const altStart = block.indexOf("alternative-links");
@@ -16925,7 +16742,6 @@ const yahooParseSitelinks = (block: string): any[] => {
 	}
 	return out;
 };
-
 export const parseYahooWebItems = (html: string): any[] => {
 	const webStart = html.indexOf('<div id="web"');
 	const webEnd = html.indexOf('<div id="right"');
@@ -16957,7 +16773,6 @@ export const parseYahooWebItems = (html: string): any[] => {
 	const seen = new Set<string>();
 	return raw.filter((item) => (seen.has(item.url) ? false : (seen.add(item.url), true)));
 };
-
 export const parseYahooImageItems = (html: string): any[] => {
 	const listStart = html.indexOf("image-results__list");
 	const list = listStart >= 0 ? html.slice(listStart, listStart + 400000) : html;
@@ -16997,7 +16812,6 @@ export const parseYahooImageItems = (html: string): any[] => {
 	const seen = new Set<string>();
 	return raw.filter((item) => (seen.has(item.imageUrl) ? false : (seen.add(item.imageUrl), true)));
 };
-
 // Related searches: AlsoTry_N tiles on images, AlsoTry tables on web.
 export const yahooParseRelated = (html: string, imageMode: boolean): any[] => {
 	const anchor = imageMode ? 'id="results"' : '<div id="web"';
@@ -17034,9 +16848,6 @@ export const yahooParseRelated = (html: string, imageMode: boolean): any[] => {
 	}
 	return out.slice(0, 10);
 };
-
-// Shared Firefox session; responses refresh the jar so YBV sticks.
-let yahooCloakSessionRef: any = null;
 const yahooCloakSession = (): any => {
 	if (!yahooCloakSessionRef) {
 		yahooCloakSessionRef = new HttpcloakSession({
@@ -17061,7 +16872,6 @@ const yahooCloakSession = (): any => {
 	} catch {}
 	return yahooCloakSessionRef;
 };
-
 const mergeYahooCloakCookies = (cookies: any[] | undefined): void => {
 	if (!cookies?.length || !yahooCloakSessionRef) return;
 	for (const cookie of cookies) {
@@ -17077,11 +16887,6 @@ const mergeYahooCloakCookies = (cookies: any[] | undefined): void => {
 		} catch {}
 	}
 };
-
-const YAHOO_CLOAK_CONCURRENCY = 3;
-let yahooCloakActive = 0;
-const yahooCloakQueue: Array<() => void> = [];
-
 const yahooCloakAcquire = (): Promise<void> => {
 	if (yahooCloakActive < YAHOO_CLOAK_CONCURRENCY) {
 		yahooCloakActive++;
@@ -17089,13 +16894,11 @@ const yahooCloakAcquire = (): Promise<void> => {
 	}
 	return new Promise<void>((resolve) => yahooCloakQueue.push(resolve));
 };
-
 const yahooCloakRelease = (): void => {
 	const next = yahooCloakQueue.shift();
 	if (next) next();
 	else yahooCloakActive--;
 };
-
 const yahooCloakFetch = async (url: string): Promise<{ html: string; status: number } | null> => {
 	await yahooCloakAcquire();
 	try {
@@ -17117,7 +16920,6 @@ const yahooCloakFetch = async (url: string): Promise<{ html: string; status: num
 		yahooCloakRelease();
 	}
 };
-
 const yahooSearchFor = async (url: string, parse: (html: string) => any[], limit: number, parseRelated?: (html: string) => any[]): Promise<any> => {
 	try {
 		const res = await yahooCloakFetch(url);
@@ -17140,11 +16942,8 @@ const yahooSearchFor = async (url: string, parse: (html: string) => any[], limit
 		return null;
 	}
 };
-
 export const yahooWebSearch = async (query: string): Promise<any> => yahooSearchFor(`https://search.yahoo.com/search?p=${encodeURIComponent(query)}&nojs=1`, parseYahooWebItems, 10, (html) => yahooParseRelated(html, false));
-
 export const yahooImageSearch = async (query: string): Promise<any> => yahooSearchFor(`https://images.search.yahoo.com/search/images?p=${encodeURIComponent(query)}`, parseYahooImageItems, 20, (html) => yahooParseRelated(html, true));
-
 export const duckSearch = async (query: string): Promise<any> => {
 	if (!query) return null;
 
@@ -17309,7 +17108,6 @@ export const duckSearch = async (query: string): Promise<any> => {
 		return null;
 	}
 };
-
 export const duckImageSearch = async (query: string): Promise<any> => {
 	if (!query) return null;
 
@@ -17383,7 +17181,6 @@ export const duckImageSearch = async (query: string): Promise<any> => {
 		return null;
 	}
 };
-
 export const duckVideoSearch = async (query: string): Promise<any> => {
 	if (!query) return null;
 
@@ -17455,15 +17252,6 @@ export const duckVideoSearch = async (query: string): Promise<any> => {
 		return null;
 	}
 };
-
-// ──── Bing image search (web SERP, raw results) ────
-
-const BING_IMAGE_IUSC_TAG_RE = /<a\b[^>]*\bclass="iusc"[^>]*>/g;
-const BING_IMAGE_M_ATTR_RE = /\bm="([^"]*)"/;
-
-// Shared Chrome session; warmup visits the homepage so the jar carries real
-// Bing cookies (_EDGE_S, MUID, ...) on every image search.
-let bingCloakSessionRef: any = null;
 const bingCloakSession = (): any => {
 	if (!bingCloakSessionRef) {
 		bingCloakSessionRef = new HttpcloakSession({
@@ -17482,7 +17270,6 @@ const bingCloakSession = (): any => {
 	} catch {}
 	return bingCloakSessionRef;
 };
-
 const mergeBingCloakCookies = (cookies: any[] | undefined): void => {
 	if (!cookies?.length || !bingCloakSessionRef) return;
 	for (const cookie of cookies) {
@@ -17498,11 +17285,6 @@ const mergeBingCloakCookies = (cookies: any[] | undefined): void => {
 		} catch {}
 	}
 };
-
-const BING_CLOAK_CONCURRENCY = 3;
-let bingCloakActive = 0;
-const bingCloakQueue: Array<() => void> = [];
-
 const bingCloakAcquire = (): Promise<void> => {
 	if (bingCloakActive < BING_CLOAK_CONCURRENCY) {
 		bingCloakActive++;
@@ -17510,13 +17292,11 @@ const bingCloakAcquire = (): Promise<void> => {
 	}
 	return new Promise<void>((resolve) => bingCloakQueue.push(resolve));
 };
-
 const bingCloakRelease = (): void => {
 	const next = bingCloakQueue.shift();
 	if (next) next();
 	else bingCloakActive--;
 };
-
 const bingCloakFetch = async (url: string): Promise<{ html: string; status: number } | null> => {
 	await bingCloakAcquire();
 	try {
@@ -17538,7 +17318,6 @@ const bingCloakFetch = async (url: string): Promise<{ html: string; status: numb
 		bingCloakRelease();
 	}
 };
-
 export const warmBingCookies = async (): Promise<boolean> => {
 	try {
 		const res: any = await bingCloakSession().get("https://www.bing.com/", {
@@ -17558,7 +17337,6 @@ export const warmBingCookies = async (): Promise<boolean> => {
 		return false;
 	}
 };
-
 export const bingImageSearch = async (query: string): Promise<any> => {
 	if (!query) return null;
 
@@ -17647,15 +17425,6 @@ export const bingImageSearch = async (query: string): Promise<any> => {
 		return null;
 	}
 };
-
-// ──── Brave image search (web SERP, raw results) ────
-// Brave ships the full result set in its SvelteKit hydration payload: a
-// kit.start(...) script whose data array holds JS-object nodes, sometimes
-// IIFE-compressed ((function(a,b){return {...}})(...)). Results are returned
-// raw like bingImageSearch. Plain fetch gets a 429 shell here, so this goes
-// through the shared Chrome httpcloak session like Bing.
-
-let braveCloakSessionRef: any = null;
 const braveCloakSession = (): any => {
 	if (!braveCloakSessionRef) {
 		braveCloakSessionRef = new HttpcloakSession({
@@ -17666,11 +17435,6 @@ const braveCloakSession = (): any => {
 	}
 	return braveCloakSessionRef;
 };
-
-const BRAVE_CLOAK_CONCURRENCY = 3;
-let braveCloakActive = 0;
-const braveCloakQueue: Array<() => void> = [];
-
 const braveCloakAcquire = (): Promise<void> => {
 	if (braveCloakActive < BRAVE_CLOAK_CONCURRENCY) {
 		braveCloakActive++;
@@ -17678,13 +17442,11 @@ const braveCloakAcquire = (): Promise<void> => {
 	}
 	return new Promise<void>((resolve) => braveCloakQueue.push(resolve));
 };
-
 const braveCloakRelease = (): void => {
 	const next = braveCloakQueue.shift();
 	if (next) next();
 	else braveCloakActive--;
 };
-
 const braveCloakFetch = async (url: string): Promise<{ html: string; status: number } | null> => {
 	await braveCloakAcquire();
 	try {
@@ -17705,7 +17467,6 @@ const braveCloakFetch = async (url: string): Promise<{ html: string; status: num
 		braveCloakRelease();
 	}
 };
-
 // Index just past the bracket matching the opener at openPos; -1 when unbalanced.
 const braveMatchBracket = (text: string, openPos: number): number => {
 	const pairs: Record<string, string> = { "{": "}", "[": "]", "(": ")" };
@@ -17729,7 +17490,6 @@ const braveMatchBracket = (text: string, openPos: number): number => {
 	}
 	return -1;
 };
-
 const braveSplitTopLevel = (text: string): string[] => {
 	const parts: string[] = [];
 	const pairs: Record<string, string> = { "{": "}", "[": "]", "(": ")" };
@@ -17757,7 +17517,6 @@ const braveSplitTopLevel = (text: string): string[] => {
 	if (tail || parts.length) parts.push(tail);
 	return parts;
 };
-
 // Whole-word param substitution outside strings; skips object-key positions.
 const braveSubstituteParams = (text: string, params: Map<string, string>): string => {
 	let out = "";
@@ -17796,10 +17555,6 @@ const braveSubstituteParams = (text: string, params: Map<string, string>): strin
 	}
 	return out;
 };
-
-const BRAVE_IIFE_FN_RE = /\(function\s*\(([^)]*)\)\s*\{\s*return\s*/;
-const BRAVE_IIFE_ARROW_RE = /\(\(([^)]*)\)\s*=>\s*\(/;
-
 // Resolves (function(a,b){return {...}})(args) / ((a,b)=>({...}))(args) nodes.
 const braveResolveIifes = (text: string): string => {
 	for (let iter = 0; iter < 32; iter++) {
@@ -17846,7 +17601,6 @@ const braveResolveIifes = (text: string): string => {
 	}
 	return text;
 };
-
 const braveExtractImageResults = (html: string): { results: any[] | null; noResults: boolean } => {
 	const kitIdx = html.indexOf("kit.start(");
 	if (kitIdx === -1) return { results: null, noResults: false };
@@ -17879,7 +17633,6 @@ const braveExtractImageResults = (html: string): { results: any[] | null; noResu
 	}
 	return { results: null, noResults: false };
 };
-
 export const braveImageSearch = async (query: string): Promise<any> => {
 	if (!query) return null;
 
@@ -17909,17 +17662,6 @@ export const braveImageSearch = async (query: string): Promise<any> => {
 		return null;
 	}
 };
-
-// ──── Emoji Lookup ────
-
-type EmojiDatabase = {
-	knownSupportedEmoji: string[];
-	data: Record<string, any>;
-	combinations: Record<string, any>;
-};
-
-const EMOJI_SOURCE_URL = "https://emojikitchen.dev/metadata.json";
-
 async function loadEmojiData() {
 	if (emojiDataCache) return emojiDataCache;
 	if (emojiLoadPromise) return emojiLoadPromise;
@@ -17941,9 +17683,6 @@ async function loadEmojiData() {
 	emojiLoadPromise = null;
 	return result;
 }
-
-export const warmupEmojiData = loadEmojiData;
-
 export const EmojiLookup = async function EmojiLookup(query: string, limit: number = 25) {
 	if (!query || query.trim().length === 0) return { error: "Missing parameter 'q'" };
 
@@ -18130,7 +17869,6 @@ export const EmojiLookup = async function EmojiLookup(query: string, limit: numb
 		isFallback: true,
 	};
 };
-
 export const EmojiKitchen = async function EmojiKitchen(q1: string, q2: string) {
 	if (!q1 || !q2) return null;
 
@@ -18164,11 +17902,9 @@ export const EmojiKitchen = async function EmojiKitchen(q1: string, q2: string) 
 		return null;
 	}
 };
-
 function discordAutomodName(map: Record<string, number>, value: number) {
 	return Object.entries(map).find(([, v]) => v === value)?.[0] || "UNKNOWN";
 }
-
 function parseDiscordAutomodMappedNumber(value: any, map: Record<string, number>, label: string) {
 	if (value === undefined || value === null || value === "") return { value: undefined as number | undefined };
 	const raw = String(value).trim();
@@ -18179,7 +17915,6 @@ function parseDiscordAutomodMappedNumber(value: any, map: Record<string, number>
 		error: `Invalid ${label}. Use: ${Object.keys(map).join(", ")} or numeric value`,
 	};
 }
-
 function parseDiscordAutomodBoolean(value: any, label: string) {
 	if (value === undefined || value === null || value === "") return { value: undefined as boolean | undefined };
 	const raw = String(value).trim().toLowerCase();
@@ -18187,14 +17922,12 @@ function parseDiscordAutomodBoolean(value: any, label: string) {
 	if (raw === "false" || raw === "0" || raw === "no") return { value: false };
 	return { error: `Invalid ${label}. Use true or false` };
 }
-
 function parseDiscordAutomodNumber(value: any, label: string) {
 	if (value === undefined || value === null || value === "") return { value: undefined as number | undefined };
 	const parsed = parseInt(String(value), 10);
 	if (!Number.isFinite(parsed)) return { error: `Invalid ${label}. Use a number` };
 	return { value: parsed };
 }
-
 function parseDiscordAutomodStringArray(value: any, label: string, jsonArrayOnly = false) {
 	if (value === undefined || value === null) return { value: undefined as string[] | undefined };
 	if (Array.isArray(value)) return { value: value.map((v) => String(v)).filter(Boolean) };
@@ -18217,7 +17950,6 @@ function parseDiscordAutomodStringArray(value: any, label: string, jsonArrayOnly
 			.filter(Boolean),
 	};
 }
-
 function parseDiscordAutomodPresetArray(value: any) {
 	const parsed = parseDiscordAutomodStringArray(value, "presets");
 	if (parsed.error || parsed.value === undefined) return parsed as { value?: number[]; error?: string };
@@ -18231,7 +17963,6 @@ function parseDiscordAutomodPresetArray(value: any) {
 
 	return { value: presets };
 }
-
 function formatDiscordAutomodRule(rule: any) {
 	if (!rule || typeof rule !== "object") return rule;
 	const formatted = { ...rule };
@@ -18255,7 +17986,6 @@ function formatDiscordAutomodRule(rule: any) {
 
 	return formatted;
 }
-
 function buildDiscordAutomodPayload(params: any, mode: "set" | "modify") {
 	const rawPayload = params.payload || params.body || params.rule;
 	if (rawPayload) {
@@ -18410,7 +18140,6 @@ function buildDiscordAutomodPayload(params: any, mode: "set" | "modify") {
 
 	return { payload };
 }
-
 async function fetchDiscordAutomodRule(ruleUrl: string, headers: any) {
 	const req = await discordFetch(ruleUrl, { headers });
 	let data: any = null;
@@ -18419,7 +18148,6 @@ async function fetchDiscordAutomodRule(ruleUrl: string, headers: any) {
 	} catch {}
 	return { status: req.status, statusText: req.statusText, data };
 }
-
 export const DiscordSetAutomod = async (token: string, guildId: string, ruleId: string | undefined, params: any, mode: "set" | "modify") => {
 	if (!token || token === "null") return { error: "Missing token" };
 	if (!guildId) return { error: "Missing guildId" };
@@ -18535,7 +18263,6 @@ export const DiscordSetAutomod = async (token: string, guildId: string, ruleId: 
 		return { error: e.message || "Something just happened" };
 	}
 };
-
 export const DiscordInfoAutomod = async (token: string, guildId: string, ruleId: string | null = null) => {
 	if (!token || token === "null") return { error: "Missing token" };
 	if (!guildId) return { error: "Missing guildId" };
@@ -18672,7 +18399,6 @@ export const DiscordInfoAutomod = async (token: string, guildId: string, ruleId:
 		return { error: e.message || "Something just happened" };
 	}
 };
-
 export const AppleMusicSearch = async function AppleMusicSearch(query: string, limit: number = 1) {
 	if (!query) return null;
 	try {
@@ -18728,7 +18454,6 @@ export const AppleMusicSearch = async function AppleMusicSearch(query: string, l
 		return null;
 	}
 };
-
 export const stockCake = async function stockCake(query: string) {
 	if (!query) return null;
 	try {
@@ -18751,7 +18476,6 @@ export const stockCake = async function stockCake(query: string) {
 		return null;
 	}
 };
-
 export const Pixabay = async function Pixabay(query: string) {
 	if (!query) return null;
 	try {
@@ -18782,7 +18506,6 @@ export const Pixabay = async function Pixabay(query: string) {
 		return null;
 	}
 };
-
 export const LastfmProfile = async function LastfmProfile(query: string) {
 	if (!query) return null;
 
@@ -19181,7 +18904,6 @@ export const LastfmProfile = async function LastfmProfile(query: string) {
 		return (await apiFallback(query)) || { data: null };
 	}
 };
-
 const extractSnapFlightText = (page: string): string => extractFlightPushContents(page).join("");
 const extractSnapJsonObjectAt = (text: string, keyIdx: number): any | null => {
 	let depth = 0;
@@ -19396,7 +19118,6 @@ export const SnapchatProfile = async function SnapchatProfile(query: string) {
 		return null;
 	}
 };
-
 export const SnapchatSearch = async function SnapchatSearch(query: string) {
 	if (!query) return null;
 	try {
@@ -19652,7 +19373,6 @@ export const GoogleGemma = async function GoogleGemma(query: string) {
 		return null;
 	}
 };
-
 export const DiscordDeleteAutomod = async (token: string, guildId: string, ruleId: string, reasonAudit?: string) => {
 	if (!token || token === "null") return { error: "Missing token" };
 	if (!guildId) return { error: "Missing guildId" };
@@ -19689,7 +19409,6 @@ export const DiscordDeleteAutomod = async (token: string, guildId: string, ruleI
 		return { error: e.message || "Something just happened" };
 	}
 };
-
 export const RadioSearch = async function RadioSearch(query: string) {
 	if (!query) return null;
 	try {
@@ -19707,7 +19426,6 @@ export const RadioSearch = async function RadioSearch(query: string) {
 		return null;
 	}
 };
-
 // Helper to recursively replace placeholder pattern "{w}x{h}{c}.{f}" with "1x1ss.png" in any string values within an object
 function replacePlaceholdersInLockup(value: any): any {
 	if (typeof value === "string") {
@@ -19725,7 +19443,6 @@ function replacePlaceholdersInLockup(value: any): any {
 	}
 	return value;
 }
-
 export const AppstoreSearch = async function AppstoreSearch(query: string, type: string) {
 	if (!query) return null;
 	try {
@@ -19763,7 +19480,6 @@ export const AppstoreSearch = async function AppstoreSearch(query: string, type:
 		return null;
 	}
 };
-
 const cleanDescription = (html: any): string | null => {
 	if (typeof html !== "string") return null;
 	return decodeHTML(html)
@@ -19775,7 +19491,6 @@ const cleanDescription = (html: any): string | null => {
 		.replace(/\n{3,}/g, "\n\n")
 		.trim();
 };
-
 const getPlayStoreBootstrap = async () => {
 	if (playStoreBootstrap && playStoreBootstrap.expire > Date.now()) return playStoreBootstrap;
 	try {
@@ -19793,7 +19508,6 @@ const getPlayStoreBootstrap = async () => {
 	}
 	return playStoreBootstrap;
 };
-
 export const PlayStoreSearch = async function PlayStoreSearch(query: string) {
 	if (!query) return null;
 	try {
@@ -19932,7 +19646,6 @@ export const PlayStoreSearch = async function PlayStoreSearch(query: string) {
 		return null;
 	}
 };
-
 function extractPlayStoreX(html: string): string | null {
 	const marker = "[[8,[20,50]],null,null,[";
 	const idx = html.indexOf(marker);
@@ -19957,7 +19670,6 @@ function extractPlayStoreX(html: string): string | null {
 	}
 	return null;
 }
-
 export const DiscordListMemberTags = async (token: string, guildId: string, type: string = "all", outputLimit: number | null = null, self: boolean = false) => {
 	if (!token || token === "null") return { error: "Missing token" };
 	if (!guildId) return { error: "Missing guildId" };
@@ -20108,7 +19820,6 @@ export const DiscordListMemberTags = async (token: string, guildId: string, type
 		return { error: e.message || "Something just happened" };
 	}
 };
-
 // Country list cache (Nager publishes the list the Holidays API itself uses)
 async function ensureNagerCountries() {
 	if (nagerCountriesCache) return nagerCountriesCache;
@@ -20130,7 +19841,6 @@ async function ensureNagerCountries() {
 	})();
 	return nagerCountriesPromise;
 }
-
 export const MealRecipe = async (query: string) => {
 	if (!query) return { error: "Missing query" };
 	try {
@@ -20172,7 +19882,6 @@ export const MealRecipe = async (query: string) => {
 		return { error: e.message || "Something just happened" };
 	}
 };
-
 export const holidaysTime = async (query: string, year: string) => {
 	const getEaster = (y: number): Date => {
 		const a = y % 19;
@@ -20368,7 +20077,6 @@ export const holidaysTime = async (query: string, year: string) => {
 		return { error: e.message || "Something just happened" };
 	}
 };
-
 const getGoogleTtsWiz = async () => {
 	if (googleTtsWiz && googleTtsWiz.expire > Date.now()) return googleTtsWiz;
 	const res = await fetch("https://translate.google.com", {
@@ -20387,9 +20095,6 @@ const getGoogleTtsWiz = async () => {
 	}
 	return googleTtsWiz!;
 };
-
-const MAX_TTS_CHUNK = 100;
-
 const splitTtsText = (text: string): string[] => {
 	const out: string[] = [];
 	let cur = "";
@@ -20405,7 +20110,6 @@ const splitTtsText = (text: string): string[] => {
 	if (cur) out.push(cur);
 	return out.flatMap((c) => (c.length <= MAX_TTS_CHUNK ? [c] : (c.match(new RegExp(`.{1,${MAX_TTS_CHUNK}}`, "g")) as string[])));
 };
-
 const synthTtsChunk = async (text: string, langCode: string): Promise<Buffer | null> => {
 	try {
 		const wiz = await getGoogleTtsWiz();
@@ -20454,7 +20158,6 @@ const synthTtsChunk = async (text: string, langCode: string): Promise<Buffer | n
 		return null;
 	}
 };
-
 export const googleTTS = async (text: string, lang: string): Promise<Buffer | null> => {
 	const langCode = findLangCode(lang) || "en";
 	const chunks = splitTtsText(text);
@@ -20466,7 +20169,6 @@ export const googleTTS = async (text: string, lang: string): Promise<Buffer | nu
 	}
 	return buffers.length ? Buffer.concat(buffers) : null;
 };
-
 export const googleCloudTTS = async (text: string, lang: string): Promise<Buffer | null> => {
 	try {
 		const langCode = findLangCode(lang) || "en";
@@ -20497,7 +20199,6 @@ export const googleCloudTTS = async (text: string, lang: string): Promise<Buffer
 		return null;
 	}
 };
-
 export const YTSuggest = async function YTSuggest(que: string) {
 	if (!que) return null;
 	try {
@@ -20524,7 +20225,6 @@ export const YTSuggest = async function YTSuggest(que: string) {
 		return null;
 	}
 };
-
 export const TenorSuggest = async function TenorSuggest(que: string) {
 	if (!que) return null;
 	try {
@@ -20546,7 +20246,6 @@ export const TenorSuggest = async function TenorSuggest(que: string) {
 		return null;
 	}
 };
-
 export const GiphySuggest = async function GiphySuggest(que: string, refresh_auth: boolean = false) {
 	if (!que) return null;
 	try {
@@ -20571,7 +20270,6 @@ export const GiphySuggest = async function GiphySuggest(que: string, refresh_aut
 		return null;
 	}
 };
-
 export const KlipySuggest = async function KlipySuggest(que: string) {
 	if (!que) return null;
 	try {
@@ -20608,7 +20306,6 @@ export const KlipySuggest = async function KlipySuggest(que: string) {
 		return null;
 	}
 };
-
 export const DeviantArt = async (query: string, refresh_auth: boolean = false): Promise<any> => {
 	if (!query) return null;
 	try {
@@ -20736,7 +20433,6 @@ export const DeviantArt = async (query: string, refresh_auth: boolean = false): 
 		return null;
 	}
 };
-
 export const TiktokInfoUser = async function TiktokInfoUser(query: string, wafRetried: boolean = false) {
 	if (!query) return null;
 	try {
@@ -20774,7 +20470,6 @@ export const TiktokInfoUser = async function TiktokInfoUser(query: string, wafRe
 		return null;
 	}
 };
-
 export const Magnific = async function Magnific(que: string): Promise<any> {
 	if (!que) return null;
 	const cacheKey = que.trim().toLowerCase();
@@ -20904,9 +20599,6 @@ export const Magnific = async function Magnific(que: string): Promise<any> {
 	magnificInflight.set(cacheKey, job);
 	return await job;
 };
-
-const STARTPAGE_BASE = "https://us.startpage.com";
-
 export const StartpageSearch = async function StartpageSearch(que: string, authRetried: boolean = false): Promise<any> {
 	if (!que) return null;
 	const session = new HttpcloakSession({ timeout: 30 });
@@ -21010,9 +20702,7 @@ export const StartpageSearch = async function StartpageSearch(que: string, authR
 		} catch {}
 	}
 };
-
 const absolutizeStartpageUrl = (value: string) => (typeof value === "string" && value.charCodeAt(0) === 47 ? `${STARTPAGE_BASE}${value}` : value);
-
 const matchJsonObjectEnd = (src: string, start: number) => {
 	let depth = 0;
 	let inStr = false;
@@ -21037,9 +20727,6 @@ const matchJsonObjectEnd = (src: string, start: number) => {
 	}
 	return -1;
 };
-
-const SP_SCRIPT_RE = /<script[^>]*>([\s\S]*?)<\/script>/gi;
-
 export const extractStartpageImageResults = (html: string) => {
 	let blob = "";
 	SP_SCRIPT_RE.lastIndex = 0;
@@ -21068,7 +20755,6 @@ export const extractStartpageImageResults = (html: string) => {
 	}
 	return out;
 };
-
 const decodeProxyImage = (value: string) => {
 	const m = String(value || "").match(/[?&]piurl=([^&]+)/);
 	if (!m) return null;
@@ -21078,7 +20764,6 @@ const decodeProxyImage = (value: string) => {
 		return null;
 	}
 };
-
 export const StartpageImageSearch = async function StartpageImageSearch(que: string, authRetried: boolean = false): Promise<any> {
 	if (!que) return null;
 	const session = new HttpcloakSession({
@@ -21128,7 +20813,6 @@ export const StartpageImageSearch = async function StartpageImageSearch(que: str
 		} catch {}
 	}
 };
-
 const extractBalancedJson = (html: string, idx: number): string | null => {
 	let i = idx;
 	let depth = 0;
@@ -21149,7 +20833,6 @@ const extractBalancedJson = (html: string, idx: number): string | null => {
 	}
 	return null;
 };
-
 const CanvaSearch = async function CanvaSearch(que: string, searchType: string, withRich: boolean) {
 	const session = new HttpcloakSession({
 		preset: HttpcloakPreset.FIREFOX_LATEST_LINUX,
@@ -21278,7 +20961,6 @@ const CanvaSearch = async function CanvaSearch(que: string, searchType: string, 
 		} catch {}
 	}
 };
-
 export const CanvaTemplates = async function CanvaTemplates(que: string) {
 	if (!que) return null;
 	try {
@@ -21293,7 +20975,6 @@ export const CanvaTemplates = async function CanvaTemplates(que: string) {
 		return null;
 	}
 };
-
 export const CanvaGraphics = async function CanvaGraphics(que: string) {
 	if (!que) return null;
 	const session = new HttpcloakSession({
@@ -21408,16 +21089,6 @@ export const CanvaGraphics = async function CanvaGraphics(que: string) {
 		} catch {}
 	}
 };
-
-export const DUCK_MODEL = "gpt-6-luna";
-
-const DUCK_UA = commonHeaders["User-Agent"];
-const DUCK_ORIGIN = "https://duck.ai";
-const DUCK_FAIL = "Upstream failed, Duck.ai might block this request";
-const DUCK_RATE_LIMIT = "Duck.ai rate limit reached, try again later";
-let DUCK_STACK = "";
-let DUCK_FE_VERSION = "";
-let duckStackExpire = 0;
 async function getDuckFeMeta(): Promise<{ stack: string; feVersion: string }> {
 	if (DUCK_STACK && Date.now() < duckStackExpire) return { stack: DUCK_STACK, feVersion: DUCK_FE_VERSION };
 	try {
@@ -21460,31 +21131,9 @@ async function getDuckFeMeta(): Promise<{ stack: string; feVersion: string }> {
 		throw new Error(DUCK_FAIL);
 	}
 }
-const DUCK_MAX_MS = 90000;
-const DUCK_IDLE_MS = 30000;
-const DUCK_COOLDOWN_MS = 60000;
-const DUCK_MIN_GAP_MS = 1500;
-
-let duckNext: string | null = null;
-let duckCooldownUntil = 0;
-let duckCookie = "";
-let duckCookieExpire = 0;
-let duckChain: Promise<unknown> = Promise.resolve();
-let duckLastAt = 0;
-
-export type DuckResult = {
-	_warning: string;
-	model: string;
-	conversation: string;
-	response: string;
-	reasoning: string;
-	data: { webSearch: any[] };
-};
-
 function sleep(ms: number): Promise<void> {
 	return new Promise((resolve) => setTimeout(resolve, ms));
 }
-
 function duckEnqueue<T>(task: () => Promise<T>): Promise<T> {
 	const run = async (): Promise<T> => {
 		const wait = duckLastAt + DUCK_MIN_GAP_MS - Date.now();
@@ -21502,7 +21151,6 @@ function duckEnqueue<T>(task: () => Promise<T>): Promise<T> {
 	);
 	return result;
 }
-
 function duckHeaders(): Record<string, string> {
 	return {
 		...commonHeaders,
@@ -21514,7 +21162,6 @@ function duckHeaders(): Record<string, string> {
 		"Sec-Fetch-Site": "same-origin",
 	};
 }
-
 function duckChatHeaders(): Record<string, string> {
 	return {
 		"x-ddg-journey-id": crypto.randomBytes(16).toString("hex"),
@@ -21524,7 +21171,6 @@ function duckChatHeaders(): Record<string, string> {
 		"x-duckai-tool-approval": "web-search",
 	};
 }
-
 async function duckSessionCookie(): Promise<string> {
 	if (duckCookie && duckCookieExpire > Date.now()) return duckCookie;
 	const res = await fetch(DUCK_ORIGIN + "/duckchat/v1/capabilities", {
@@ -21538,7 +21184,6 @@ async function duckSessionCookie(): Promise<string> {
 	}
 	return duckCookie;
 }
-
 async function duckChallenge(): Promise<string> {
 	const { JSDOM } = await import("jsdom");
 	let encoded: string;
@@ -21620,11 +21265,9 @@ async function duckChallenge(): Promise<string> {
 		dom.window.close();
 	}
 }
-
 function duckMessages(turns: ChatTurn[], prompt: string) {
 	return [...turns.map((turn) => (turn.role === "user" ? { role: "user", content: [{ type: "text", text: turn.content }] } : turn.content ? { role: "assistant", content: "", parts: [{ type: "text", text: turn.content }] } : { role: "assistant", content: "" })), { role: "user", content: [{ type: "text", text: prompt }] }];
 }
-
 async function duckRead(body: ReadableStream<Uint8Array>): Promise<{ response: string; reasoning: string; continuation: any; reasoningParts: any[]; images: { partial: DuckImagePartial[]; final: DuckImageResult | null }; imageGenPrompt: string; webSearch: any[] }> {
 	const reader = body.getReader();
 	const decoder = new TextDecoder();
@@ -21766,7 +21409,6 @@ async function duckRead(body: ReadableStream<Uint8Array>): Promise<{ response: s
 	}
 	return { response: output, reasoning, continuation, reasoningParts, images: { partial: imagePartials, final: imageFinal }, imageGenPrompt, webSearch };
 }
-
 async function duckOnce(model: string, prompt: string, turns: ChatTurn[], reasoningEffort: string): Promise<{ response: string; reasoning: string; image: DuckImageResult | null; partialImages: DuckImagePartial[]; imageGenPrompt: string; webSearch: any[] }> {
 	const payloadObj = {
 		model,
@@ -21925,7 +21567,6 @@ async function duckOnce(model: string, prompt: string, turns: ChatTurn[], reason
 	}
 	return { response, reasoning, image: imageFinal, partialImages: imagePartials, imageGenPrompt, webSearch };
 }
-
 async function duckWithRetry(model: string, prompt: string, turns: ChatTurn[], reasoningEffort: string): Promise<{ response: string; reasoning: string; image: DuckImageResult | null; partialImages: DuckImagePartial[]; imageGenPrompt: string; webSearch: any[] }> {
 	const backoff = [2000, 4000, 6000];
 	let last: unknown;
@@ -21942,7 +21583,6 @@ async function duckWithRetry(model: string, prompt: string, turns: ChatTurn[], r
 	const message = last instanceof Error ? last.message : DUCK_FAIL;
 	throw new Error(message === "ERR_CHALLENGE" ? "Duck.ai challenge could not be solved" : message);
 }
-
 export async function duckChat(model: string, prompt: string, conversationId: string, turns: ChatTurn[], reasoningEffort = "none", imageUrlFor?: (image: DuckImageResult) => string): Promise<DuckResult | { error: string }> {
 	const { CHAT_WARNING, saveChatConversation } = await import("./cfPlayground.js");
 	if (Date.now() < duckCooldownUntil) return { error: DUCK_RATE_LIMIT };
@@ -21968,29 +21608,10 @@ export async function duckChat(model: string, prompt: string, conversationId: st
 		return { error: error instanceof Error ? error.message : DUCK_FAIL };
 	}
 }
-
-export type DuckImagePartial = {
-	buffer: Buffer;
-	format: string;
-	mime: string;
-	width?: number;
-	height?: number;
-};
-
-export type DuckImageResult = DuckImagePartial & {
-	generationDurationMs?: number;
-	imageModelDisplayName?: string;
-	title?: string;
-};
-
-const DUCK_IMAGE_MAX_MS = 180_000;
-const DUCK_IMAGE_IDLE_MS = 60_000;
-
 function duckImageDims(value: unknown): number | undefined {
 	const n = Number(value);
 	return Number.isFinite(n) && n > 0 ? Math.round(n) : undefined;
 }
-
 function duckImageFormat(formatHint: unknown, buffer: Buffer): { format: string; mime: string } {
 	let format =
 		typeof formatHint === "string"
@@ -22009,7 +21630,6 @@ function duckImageFormat(formatHint: unknown, buffer: Buffer): { format: string;
 	}
 	return { format, mime: format === "jpeg" ? "image/jpeg" : `image/${format}` };
 }
-
 function duckDecodeImage(value: string, formatHint?: unknown): { buffer: Buffer; format: string; mime: string } | null {
 	let raw = value.trim();
 	let hint = formatHint;
@@ -22023,7 +21643,6 @@ function duckDecodeImage(value: string, formatHint?: unknown): { buffer: Buffer;
 	if (!buffer.length) return null;
 	return { buffer, ...duckImageFormat(hint, buffer) };
 }
-
 async function duckReadImage(body: ReadableStream<Uint8Array>, onPartial?: (partial: DuckImagePartial) => void | Promise<void>): Promise<DuckImageResult> {
 	const reader = body.getReader();
 	const decoder = new TextDecoder();
@@ -22115,7 +21734,6 @@ async function duckReadImage(body: ReadableStream<Uint8Array>, onPartial?: (part
 	}
 	return final;
 }
-
 async function duckImageOnce(prompt: string, onPartial?: (partial: DuckImagePartial) => void | Promise<void>): Promise<DuckImageResult> {
 	const token = await duckChallenge();
 	const res = await fetch(DUCK_ORIGIN + "/duckchat/v1/chat", {
@@ -22175,7 +21793,6 @@ async function duckImageOnce(prompt: string, onPartial?: (partial: DuckImagePart
 
 	return await duckReadImage(res.body, onPartial);
 }
-
 export async function duckImage(prompt: string, onPartial?: (partial: DuckImagePartial) => void | Promise<void>): Promise<DuckImageResult | { error: string }> {
 	if (Date.now() < duckCooldownUntil) return { error: DUCK_RATE_LIMIT };
 	const backoff = [2000, 4000, 6000];
@@ -22194,24 +21811,7 @@ export async function duckImage(prompt: string, onPartial?: (partial: DuckImageP
 	const message = last instanceof Error ? last.message : DUCK_FAIL;
 	return { error: message === "ERR_CHALLENGE" ? "Duck.ai challenge could not be solved" : message };
 }
-
-export type DeeprelayResult = {
-	_message: string;
-	model: string;
-	conversation: string;
-	response: string;
-	reasoning: string;
-};
-
-/** Backwards-compatible alias from when only DeepSeek existed. */
-export type DeepseekResult = DeeprelayResult;
-
-const DEEPRELAY_URL = "https://api.deeprelay.ai/v1/chat/completions";
-const DEEPSEEK_MODEL = "deeprelay/deepseek-v4.1-flash-1214";
-const DEEPSEEK_MODEL_ALIAS = "deeprelay/deepseek-v4.1-flash";
-const GLM_MODEL = "deeprelay/glm-5.3-flash";
 const deeprelayKey = (): string => (process.env.DEEPRELAY_KEY || process.env.DEEPSEEK_KEY || "").trim();
-
 const isUnknownDeepseekModel = (err: any): boolean => {
 	if (!err || typeof err !== "object") return false;
 	if ((err as any).status === 404) return true;
@@ -22219,7 +21819,6 @@ const isUnknownDeepseekModel = (err: any): boolean => {
 	if (msg.includes("model_not_found")) return true;
 	return msg.includes("model") && (msg.includes("not found") || msg.includes("does not exist") || msg.includes("unknown model"));
 };
-
 const deepseekMessageText = (value: any): string => {
 	if (typeof value === "string") return value;
 	if (Array.isArray(value)) {
@@ -22227,9 +21826,7 @@ const deepseekMessageText = (value: any): string => {
 	}
 	return "";
 };
-
 const deepseekCleanText = (s: any): string => String(s ?? "").replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "");
-
 async function deepseekOnce(model: string, messages: { role: string; content: string }[], reasoning: string, key: string): Promise<{ content: string; reasoning: string }> {
 	const body: Record<string, any> = { model, messages, stream: false };
 	body.reasoning_effort = reasoning && reasoning !== "none" ? reasoning : "none";
@@ -22264,7 +21861,6 @@ async function deepseekOnce(model: string, messages: { role: string; content: st
 	if (!content && !thinking) throw new Error("Upstream returned empty response");
 	return { content, reasoning: thinking };
 }
-
 async function deeprelayChatWithModels(primaryModel: string, aliasModel: string, prompt: string, conversationId: string, turns: ChatTurn[], reasoning?: string): Promise<DeeprelayResult | { error: string }> {
 	const { saveChatConversation } = await import("./cfPlayground.js");
 	const key = deeprelayKey();
@@ -22307,31 +21903,11 @@ async function deeprelayChatWithModels(primaryModel: string, aliasModel: string,
 export async function deepseekChat(prompt: string, conversationId: string, turns: ChatTurn[], reasoning?: string): Promise<DeeprelayResult | { error: string }> {
 	return deeprelayChatWithModels(DEEPSEEK_MODEL, DEEPSEEK_MODEL_ALIAS, prompt, conversationId, turns, reasoning);
 }
-
 export async function glmChat(prompt: string, conversationId: string, turns: ChatTurn[], reasoning?: string): Promise<DeeprelayResult | { error: string }> {
 	// GLM has no aliases: primary doubles as its own alias so unknown-model errors are never retried.
 	return deeprelayChatWithModels(GLM_MODEL, GLM_MODEL, prompt, conversationId, turns, reasoning);
 }
-const REDDIT_TOKEN_URL = "https://www.reddit.com/svc/shreddit/token";
-const REDDIT_ANSWERS_URL = "https://answers.reddit.com/v1/answers";
-const REDDIT_SOURCE = "TYPEAHEAD_EXPANDED_SEARCH_BAR";
-const REDDIT_FEATURES = ["ra:block_quote", "ra:block_quote_card", "ra:inline_quote", "ra:source", "ra:carousel", "ra:videocard", "ra:imagecard", "ra:product", "ra:retailers", "ra:retailer", "ra:product_card", "ra:hero_product_card", "ra:grid", "ra:subreddit", "ra:reasoning", "ra:thinking_step", "ra:subreddit_source_bar", "ra:post_sources", "ra:post_source", "ra:subreddit_sources", "ra:subreddit_source", "ra:post", "ra:post_collection", "ra:official_entity"];
-
-type RedditSession = {
-	jar: string;
-	token: string;
-	expires: number;
-	quotaRemaining?: number;
-};
-
-let redditSession: RedditSession | null = null;
-let redditSessionInflight: Promise<RedditSession> | null = null;
-
-/** Refresh the anonymous session before its Answers quota drops below this. */
-const REDDIT_MIN_QUOTA = 5;
-
 const redditSessionFresh = (): boolean => !!redditSession && redditSession.expires > Date.now() && (redditSession.quotaRemaining ?? Infinity) > REDDIT_MIN_QUOTA;
-
 const refreshRedditSession = async (): Promise<RedditSession> => {
 	if (redditSessionFresh()) return redditSession as RedditSession;
 	if (redditSessionInflight) return redditSessionInflight;
@@ -22383,7 +21959,6 @@ const refreshRedditSession = async (): Promise<RedditSession> => {
 		redditSessionInflight = null;
 	}
 };
-
 const parseRedditSse = (text: string): { quota: any; value: any } => {
 	let quota: any = null;
 	let value: any = null;
@@ -22416,7 +21991,6 @@ const parseRedditSse = (text: string): { quota: any; value: any } => {
 
 	return { quota, value };
 };
-
 const redditText = (node: any): string => {
 	if (!node || typeof node !== "object") return "";
 	if (typeof node.t === "string") return node.t;
@@ -22430,16 +22004,11 @@ const redditText = (node: any): string => {
 	if (type === "li") return "- " + parts.join(" ");
 	return parts.join(type === "par" || type === "h" ? " " : "\n");
 };
-
 const redditDocumentText = (document: any): string => {
 	if (!Array.isArray(document)) return "";
 	return document.map(redditText).filter(Boolean).join("\n\n");
 };
-
 const redditPermalink = (id: string): string => `https://www.reddit.com/comments/${id.replace(/^t[13]_/, "")}`;
-
-const redditCommentCache = new Map<string, string>();
-
 const resolveRedditComment = async (id: string, jar: string): Promise<string | null> => {
 	const cached = redditCommentCache.get(id);
 	if (cached) return cached;
@@ -22468,7 +22037,6 @@ const resolveRedditComment = async (id: string, jar: string): Promise<string | n
 		return null;
 	}
 };
-
 const resolveRedditComments = async (ids: string[], jar: string): Promise<(string | null)[]> => {
 	const results: (string | null)[] = new Array(ids.length).fill(null);
 	let index = 0;
@@ -22481,7 +22049,6 @@ const resolveRedditComments = async (ids: string[], jar: string): Promise<(strin
 	await Promise.all(Array.from({ length: Math.min(3, ids.length) }, worker));
 	return results;
 };
-
 const collectSubredditNames = (document: any): Map<string, string> => {
 	const names = new Map<string, string>();
 	const walk = (node: any): void => {
@@ -22505,7 +22072,6 @@ const collectSubredditNames = (document: any): Map<string, string> => {
 	for (const node of Array.isArray(document) ? document : []) walk(node);
 	return names;
 };
-
 export const redditAsk = async (prompt: string): Promise<any> => {
 	try {
 		let session = await refreshRedditSession();
@@ -22611,19 +22177,6 @@ export const redditAsk = async (prompt: string): Promise<any> => {
 		};
 	}
 };
-
-export type WebLookupResult = {
-	responseId: string;
-	url: string;
-	title: string;
-	description: string;
-	source: string;
-	language: { code: string; name: string };
-	favicon: string;
-};
-
-const GOOGLE_SEARCH = "https://www.google.com/search";
-
 function webLookupExtractPmcObject(html: string): Record<string, unknown> | null {
 	const pmc = html.indexOf("google.pmc=");
 	if (pmc === -1) return null;
@@ -22658,7 +22211,6 @@ function webLookupExtractPmcObject(html: string): Record<string, unknown> | null
 	}
 	return null;
 }
-
 function webLookupVarint(value: number): number[] {
 	const bytes: number[] = [];
 	let n = value;
@@ -22669,7 +22221,6 @@ function webLookupVarint(value: number): number[] {
 	bytes.push(n);
 	return bytes;
 }
-
 // Google's searchviewer svid is a deterministic protobuf built from the canonical URL.
 function webLookupResponseId(url: string): string {
 	const name = "atritem-" + url;
@@ -22678,7 +22229,6 @@ function webLookupResponseId(url: string): string {
 	const inner = Buffer.from([0x12, ...webLookupVarint(nameBytes.length), ...nameBytes, 0x22, ...webLookupVarint(urlBytes.length), ...urlBytes]);
 	return Buffer.from([0x08, 0x10, 0x12, ...webLookupVarint(inner.length), ...inner, 0x18, 0x2f]).toString("base64url");
 }
-
 function webLookupParse(html: string, target: string, sourceUrl: string): WebLookupResult | null {
 	const pmc = webLookupExtractPmcObject(html);
 	if (!pmc) return null;
@@ -22715,7 +22265,6 @@ function webLookupParse(html: string, target: string, sourceUrl: string): WebLoo
 		favicon,
 	};
 }
-
 export async function webLookup(raw: string): Promise<WebLookupResult | { error: string }> {
 	const target = raw;
 	try {

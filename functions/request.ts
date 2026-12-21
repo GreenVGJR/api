@@ -12834,7 +12834,17 @@ export const DiscordInfoMemberPresence = async (token: string, userId: string, g
 		if (!member) return { data: null, error: { status: 404, message: "Unknown Member" } };
 
 		const presence = member.presence ?? guild.presences.cache.get(userId) ?? null;
-		if (!presence) return { data: null };
+		if (!presence) {
+			return {
+				data: {
+					user: typeof member.user?.toJSON === "function" ? member.user.toJSON() : { id: userId },
+					guild_id: guild.id,
+					status: "offline",
+					activities: [],
+					client_status: {},
+				},
+			};
+		}
 
 		const activities = (presence.activities || []).map((activity: any) => {
 			const raw: any = { name: activity.name, type: activity.type, created_at: activity.createdTimestamp };

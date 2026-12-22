@@ -77,6 +77,8 @@ const TIKTOK_WEB_SIGN_OPTS = {
 	envcode: 1,
 	field_53: "www.tiktok.com/search",
 };
+const TIKTOK_SESSION_POOL_SIZE = 3;
+const TIKTOK_POOL_PACE_MS = 800;
 const HTTP_URL_RE = /^https?:\/\//;
 const WS_COLLAPSE_RE = /\s+/g;
 const PROTO_REL_RE = /^\/\//;
@@ -121,6 +123,8 @@ let saweriaBuildId: string | undefined;
 let twitterAuth: string | undefined = "AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA";
 let redditCookies: string = "";
 let tiktokSessionKeys: any = {};
+let tiktokSessionPool: any[] = [];
+let tiktokSearchChain: Promise<void> = Promise.resolve();
 let tiktokWafCookie: string = "";
 let unsplashClientHash: string = "f048c76212df482c67befc2ffebd9b96941f7bce32";
 let unsplashWafCookie: string = "";
@@ -7033,22 +7037,63 @@ export const TiktokMusicDetail = async function TiktokMusicDetail(query: string)
 		return null;
 	}
 };
-export const TiktokSearchVideo = async function TiktokSearchVideo(que: string, limit: number = 1, sort_type: number = 0) {
+// Guest TikTok identities for web search: a small pool of minted devices,
+// rotated when an identity comes back empty (flagged/throttled), with a
+// minimum per-identity pacing gap between search calls.
+const tiktokPoolMint = async (): Promise<any | null> => {
+	try {
+		const fresh = await tiktokSessions();
+		return fresh?.device_id ? fresh : null;
+	} catch {
+		return null;
+	}
+};
+const tiktokPoolEnsure = async (): Promise<void> => {
+	while (tiktokSessionPool.length < TIKTOK_SESSION_POOL_SIZE) {
+		const fresh = await tiktokPoolMint();
+		if (!fresh) break;
+		if (tiktokSessionPool.some((s: any) => s.device_id === fresh.device_id)) break;
+		tiktokSessionPool.push(fresh);
+	}
+};
+const tiktokPoolAcquire = async (): Promise<any | null> => {
+	await tiktokPoolEnsure();
+	if (!tiktokSessionPool.length) return null;
+	tiktokSessionPool.sort((a: any, b: any) => (a._tiktokLastUsed ?? 0) - (b._tiktokLastUsed ?? 0));
+	const sess = tiktokSessionPool[0]!;
+	const wait = TIKTOK_POOL_PACE_MS - (Date.now() - (sess._tiktokLastUsed ?? 0));
+	if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+	sess._tiktokLastUsed = Date.now();
+	return sess;
+};
+const tiktokPoolRetire = (sess: any): void => {
+	tiktokSessionPool = tiktokSessionPool.filter((s: any) => s !== sess);
+};
+const tiktokPoolRotate = async (retired: any): Promise<any | null> => {
+	if (retired) tiktokPoolRetire(retired);
+	const fresh = await tiktokPoolAcquire();
+	if (fresh) tiktokSessionKeys = fresh;
+	return fresh;
+};
+const tiktokSearchVideoOnce = async function tiktokSearchVideoOnce(que: string, limit: number = 1, sort_type: number = 0) {
 	if (!que) return null;
 
 	const sortType = Number(sort_type) === 1 ? 1 : 0;
 	if (!que) return null;
 
 	try {
-		if (!tiktokSessionKeys?.device_id) tiktokSessionKeys = await tiktokSessions();
-		if (!tiktokSessionKeys?.device_id) return null;
-		const sess = tiktokSessionKeys;
+		let sess = await tiktokPoolAcquire();
+		if (!sess?.device_id) return null;
+		tiktokSessionKeys = sess;
 
-		const perPage = Math.min(Math.max(limit || 1, 1), 12);
+		// TikTok answers blank for small counts; always request at least 10
+		// and slice the final response down to the caller's limit below.
+		const perPage = Math.min(Math.max(limit || 1, 10), 12);
 		const items: any[] = [];
 		let cursor = 0;
 		let historyLen = 2;
 		let lastText = "";
+		let lastNil = "";
 
 		for (let page = 0; page < 5 && items.length < limit; page++) {
 			const params: Array<[string, string]> = [["WebIdLastTime", String(sess.deviceIdCreate)], ["aid", "1340"], ["app_language", "en"], ["app_name", "tiktok_web"], ["browser_language", "en-US"], ["browser_name", "Mozilla"], ["browser_online", "true"], ["browser_platform", "Win32"], ["browser_version", TIKTOK_WEB_UA_VERSION], ["channel", "tiktok_web"], ["cookie_enabled", "true"], ["count", String(perPage)], ["cursor", String(cursor)], ["data_collection_enabled", "false"], ["device_id", String(sess.device_id)], ["device_platform", "web_pc"], ["focus_state", "true"], ["from_page", "search"], ["history_len", String(historyLen)], ["is_fullscreen", "false"], ["is_non_personalized_search", "0"], ["is_page_visible", "true"], ["keyword", que], ...(sortType === 1 ? [["sort_type", "1"] as [string, string]] : []), ["language", "en"], ["odinId", String(sess.odin_id)], ["offset", String(cursor)], ["os", "windows"], ["priority_region", ""], ["referer", ""], ["region", "US"], ["root_referer", ""], ["screen_height", "768"], ["screen_width", "1366"], ["tz_name", "Asia/Jakarta"], ["user_is_login", "false"], ["web_search_code", TIKTOK_WEB_SEARCH_CODE], ["webcast_language", "en"]];
@@ -7062,7 +7107,45 @@ export const TiktokSearchVideo = async function TiktokSearchVideo(que: string, l
 			const dynosaur = webDynosaurEncrypt(baseQs, "", TIKTOK_WEB_UA, TIKTOK_WEB_SIGN_OPTS);
 			const preGnarly = `${baseQs}&X-Dynosaur=${dynosaur}`;
 			const gnarly = webGnarlyEncrypt(`${preGnarly}&X-Bogus=1`, "", TIKTOK_WEB_UA, { ...TIKTOK_WEB_SIGN_OPTS, enc_reqs: 6 });
-			const url = `https://www.tiktok.com/api/search/item/full/?${preGnarly}&X-Bogus=1&X-Gnarly=${gnarly}`;
+			// general/full is the endpoint the web search page uses; item/full
+			// is kept as a fallback for pages where general answers empty.
+			const fetchSearchPage = async (apiPath: string): Promise<{ payload: any | null; pageItems: any[] }> => {
+				const url = `https://www.tiktok.com${apiPath}?${preGnarly}&X-Bogus=1&X-Gnarly=${gnarly}`;
+				const res: any = await tiktokWebSearchCloak.get(url, {
+					headers: {
+						...commonHeaders,
+						Accept: "*/*",
+						Referer: `https://www.tiktok.com/search/video?q=${encodeURIComponent(que)}`,
+						"Sec-Fetch-Dest": "empty",
+						"Sec-Fetch-Mode": "cors",
+						"Sec-Fetch-Site": "same-origin",
+						"User-Agent": TIKTOK_WEB_UA,
+					},
+				});
+				const text = String(res?.text ?? "");
+				if (text) lastText = text;
+				const minted = String(res?.headers?.["x-ms-token"] || "");
+				if (minted) {
+					try {
+						tiktokWebSearchCloak.setCookie("msToken", minted, {
+							domain: ".tiktok.com",
+							path: "/",
+							secure: true,
+						});
+					} catch {}
+				}
+				if (Number(res?.statusCode ?? 0) !== 200 || !text) return { payload: null, pageItems: [] };
+				let payload: any = null;
+				try {
+					payload = JSON.parse(text);
+				} catch {
+					return { payload: null, pageItems: [] };
+				}
+				// general/full wraps video hits as { type: 1, item }, mixed with
+				// users and other types; item/full returned a flat item_list.
+				const pageItems: any[] = Array.isArray(payload?.item_list) ? payload.item_list : Array.isArray(payload?.data) ? payload.data.map((entry: any) => entry?.item).filter((item: any) => item?.id) : [];
+				return { payload, pageItems };
+			};
 
 			try {
 				const ttwid = /ttwid=([^;]+)/.exec(sess.cookie || "")?.[1] || "";
@@ -7081,46 +7164,24 @@ export const TiktokSearchVideo = async function TiktokSearchVideo(que: string, l
 					});
 			} catch {}
 
-			const res: any = await tiktokWebSearchCloak.get(url, {
-				headers: {
-					...commonHeaders,
-					Accept: "*/*",
-					Referer: `https://www.tiktok.com/search/video?q=${encodeURIComponent(que)}`,
-					"Sec-Fetch-Dest": "empty",
-					"Sec-Fetch-Mode": "cors",
-					"Sec-Fetch-Site": "same-origin",
-					"User-Agent": TIKTOK_WEB_UA,
-				},
-			});
-			const text = String(res?.text ?? "");
-			lastText = text;
-			const minted = String(res?.headers?.["x-ms-token"] || "");
-			if (minted) {
-				try {
-					tiktokWebSearchCloak.setCookie("msToken", minted, {
-						domain: ".tiktok.com",
-						path: "/",
-						secure: true,
-					});
-				} catch {}
+			let { payload, pageItems } = await fetchSearchPage("/api/search/general/full/");
+			if (!items.length && (payload?.status_code !== 0 || pageItems.length === 0)) {
+				const fallback = await fetchSearchPage("/api/search/item/full/");
+				if (fallback.pageItems.length) {
+					payload = fallback.payload;
+					pageItems = fallback.pageItems;
+				}
 			}
-			if (Number(res?.statusCode ?? 0) !== 200 || !text) {
+			if (payload?.status_code !== 0 || pageItems.length === 0) {
 				if (items.length) break;
-				if (page === 0) tiktokSessionKeys = await tiktokSessions();
+				lastNil = payload?.search_nil_info?.search_nil_item || payload?.status_msg || "";
+				if (page % 2 === 1) {
+					const rotated = await tiktokPoolRotate(sess);
+					if (rotated) sess = rotated;
+				}
 				continue;
 			}
-			let payload: any = null;
-			try {
-				payload = JSON.parse(text);
-			} catch {
-				if (items.length) break;
-				continue;
-			}
-			if (payload?.status_code !== 0 || !Array.isArray(payload?.item_list)) {
-				if (items.length) break;
-				continue;
-			}
-			for (const item of payload.item_list) {
+			for (const item of pageItems) {
 				if (item?.id && !items.some((x: any) => x.id === item.id)) items.push(item);
 			}
 			if (!payload.has_more) break;
@@ -7136,7 +7197,7 @@ export const TiktokSearchVideo = async function TiktokSearchVideo(que: string, l
 
 		if (!items.length) {
 			return {
-				error: "Tiktok hid for this results",
+				error: lastNil ? `Tiktok hid for this results (${lastNil})` : "Tiktok hid for this results",
 			};
 		}
 
@@ -7173,6 +7234,24 @@ export const TiktokSearchVideo = async function TiktokSearchVideo(que: string, l
 		return null;
 	}
 };
+
+// Serializes video searches (single shared cloak jar) while identities
+// rotate from the guest pool when one comes back empty.
+export const TiktokSearchVideo = async function TiktokSearchVideo(que: string, limit: number = 1, sort_type: number = 0) {
+	if (!que) return null;
+	let release!: () => void;
+	const prev = tiktokSearchChain;
+	tiktokSearchChain = new Promise<void>((r) => {
+		release = r;
+	});
+	await prev;
+	try {
+		return await tiktokSearchVideoOnce(que, limit, sort_type);
+	} finally {
+		release();
+	}
+};
+
 export const TiktokSearchLive = async function TiktokSearchLive(que: string, limit: number = 1, cursor: number = 0) {
 	if (!que) return null;
 

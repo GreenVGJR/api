@@ -6,7 +6,7 @@ import { SCMusic, SPMusic, YTMusic, YTVideo, Deezer, Tidal, infoYoutube, infoSpo
 import { getActiveFilters } from "./filters.js";
 import { parseYtInitial } from "../../functions/request.ts";
 
-interface CustomSearchResult {
+export interface CustomSearchResult {
 	id?: string;
 	url: string;
 
@@ -17,7 +17,7 @@ interface CustomSearchResult {
 	duration?: number;
 }
 
-const CUSTOM_SEARCH_TIMEOUT_MS = 5_000;
+export const CUSTOM_SEARCH_TIMEOUT_MS = 5_000;
 const CUSTOM_SEARCH_DECISION_MS = 1_200;
 const CUSTOM_SEARCH_LATE_MS = 150;
 const NODE_PROBE_TIMEOUT_MS = 3_000;
@@ -83,7 +83,7 @@ const setCachedMetadata = (key: string, value: CustomSearchResult | null): void 
 	}
 };
 
-function normalizeUrl(url: string): string {
+export function normalizeUrl(url: string): string {
 	if (!url) return url;
 	if (url.startsWith("http://www.tidal.com")) {
 		return url.replace("http://", "https://");
@@ -156,7 +156,7 @@ async function fetchYouTubeMixTracks(url: string): Promise<YtMixResult | null> {
 	}
 }
 
-function getPlatformFromUrl(url: string): string | null {
+export function getPlatformFromUrl(url: string): string | null {
 	if (url.includes("spotify.com")) return "spotify";
 	if (url.includes("soundcloud.com")) return "soundcloud";
 	if (url.includes("youtube.com") || url.includes("youtu.be")) return "youtubemusic";
@@ -385,7 +385,7 @@ async function customSearch(platform: string, query: string): Promise<CustomSear
 	return result;
 }
 
-async function customSearchWithTimeout(platform: string, query: string, timeoutMs: number, log?: (msg: string) => Promise<void>, label = `Custom ${platform} search`): Promise<CustomSearchResult | null> {
+export async function customSearchWithTimeout(platform: string, query: string, timeoutMs: number, log?: (msg: string) => Promise<void>, label = `Custom ${platform} search`): Promise<CustomSearchResult | null> {
 	let timeoutId: ReturnType<typeof setTimeout> | undefined;
 	let timedOut = false;
 	const timeout = new Promise<null>((resolve) => {

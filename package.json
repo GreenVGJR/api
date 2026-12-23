@@ -2,7 +2,7 @@
 	"type": "module",
 	"dependencies": {
 		"bgutils-js": "^4.0.3",
-		"discord.js": "^14.28.1",
+		"discord.js": "^14.29.0",
 		"emojibase-data": "^18.0.0",
 		"entities": "^9.0.0",
 		"hono": "^5.0.5",

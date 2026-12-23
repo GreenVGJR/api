@@ -494,6 +494,55 @@ export const applyVsChallenge = async (c: Context): Promise<Response | null> => 
 	return null;
 };
 
+// Tier 1 search params: parse/clamp ?limit= (undefined = no slicing).
+export const parseSearchLimit = (raw: string | undefined, max = 100): number | undefined => {
+	if (raw === undefined || raw === "") return undefined;
+	const n = parseInt(raw, 10);
+	if (Number.isNaN(n)) return undefined;
+	return Math.min(max, Math.max(1, n));
+};
+
+// 1-based page number for booru-style upstream pagination (default 1).
+export const parseSearchPage = (raw: string | undefined): number => {
+	const n = parseInt(raw || "", 10);
+	if (Number.isNaN(n) || n < 1) return 1;
+	return Math.min(n, 1000);
+};
+
+export interface SearchPostOptions {
+	limit?: number;
+	sortValue?: (item: any) => number;
+	filter?: (item: any) => boolean;
+}
+
+// Applies filter -> sort (desc by sortValue) -> limit slice to whichever
+// array shape the search function returned: root array, { data: [] },
+// { data: { items: [] } }, { items: [] }, or grouped { data: [{ data: [] }] }.
+export const postProcessSearchResult = (result: any, opts: SearchPostOptions): any => {
+	if (!result || typeof result !== "object") return result;
+	const applyToArray = (arr: any[]): any[] => {
+		// Grouped shapes (booru tags): { title, data: [] } or { title, posts: [] } — slice inside each group.
+		const innerKeyOf = (el: any): string | null => (Array.isArray(el?.data) ? "data" : Array.isArray(el?.posts) ? "posts" : null);
+		if (arr.length && arr.every((el) => el && typeof el === "object" && innerKeyOf(el))) {
+			return arr.map((el) => {
+				const key = innerKeyOf(el)!;
+				return { ...el, [key]: applyToArray(el[key]) };
+			});
+		}
+		let out = arr;
+		if (opts.filter) out = out.filter(opts.filter);
+		if (opts.sortValue) out = [...out].sort((a, b) => opts.sortValue!(b) - opts.sortValue!(a));
+		if (opts.limit !== undefined) out = out.slice(0, opts.limit);
+		return out;
+	};
+	if (Array.isArray(result)) return applyToArray(result);
+	if (Array.isArray(result.data)) return { ...result, data: applyToArray(result.data) };
+	if (Array.isArray(result.data?.data)) return { ...result, data: { ...result.data, data: applyToArray(result.data.data) } };
+	if (Array.isArray(result.data?.items)) return { ...result, data: { ...result.data, items: applyToArray(result.data.items) } };
+	if (Array.isArray(result.items)) return { ...result, items: applyToArray(result.items) };
+	return result;
+};
+
 export const dispatch = async (c: Context, promiseFactory: any, options?: { share?: boolean | string }) => {
 	const ua = c.req.header("user-agent") || "";
 	const fetchmode = c.req.header("sec-fetch-mode") || "";

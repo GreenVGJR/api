@@ -78,6 +78,35 @@ db.run(`
     )
 `);
 
+db.run(`
+    CREATE TABLE IF NOT EXISTS music_playlists (
+        token TEXT NOT NULL,
+        hash TEXT NOT NULL DEFAULT '',
+        name TEXT NOT NULL,
+        tracks TEXT NOT NULL,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (token, hash, name)
+    )
+`);
+
+// Migrate pre-hash tables: recreate with hash in the PK, legacy rows land in the '' bucket.
+const musicPlaylistCols = db.query("PRAGMA table_info(music_playlists)").all() as Array<{ name: string }>;
+if (!musicPlaylistCols.some((c) => c.name === "hash")) {
+	db.run(`
+        CREATE TABLE IF NOT EXISTS music_playlists_new (
+            token TEXT NOT NULL,
+            hash TEXT NOT NULL DEFAULT '',
+            name TEXT NOT NULL,
+            tracks TEXT NOT NULL,
+            updated_at INTEGER NOT NULL,
+            PRIMARY KEY (token, hash, name)
+        )
+    `);
+	db.run("INSERT OR IGNORE INTO music_playlists_new (token, hash, name, tracks, updated_at) SELECT token, '', name, tracks, updated_at FROM music_playlists");
+	db.run("DROP TABLE music_playlists");
+	db.run("ALTER TABLE music_playlists_new RENAME TO music_playlists");
+}
+
 db.prepare("DELETE FROM chat_conversations WHERE updated_at < ?").run(Date.now() - CHAT_CONVERSATION_TTL_MS);
 
 let chatConversationWrites = 0;
@@ -129,6 +158,73 @@ export const chatConversations = {
 		if (!checkKey()) return { error: "Database key (DB_KEY) is not set in environment" };
 		const info = db.prepare("DELETE FROM chat_conversations WHERE id = ?").run(id);
 		return { success: info.changes > 0 };
+	},
+};
+
+export interface MusicPlaylistEntry {
+	query: string;
+	platform?: string;
+	url: string;
+	title?: string;
+	author?: string;
+	durationMs?: number;
+	thumbnail?: string;
+}
+
+type MusicPlaylistRow = { hash: string; name: string; tracks: string; updated_at: number };
+
+const parsePlaylistTracks = (raw: string): MusicPlaylistEntry[] => {
+	try {
+		const parsed = JSON.parse(raw);
+		return Array.isArray(parsed) ? parsed : [];
+	} catch {
+		return [];
+	}
+};
+
+const playlistInfo = (row: MusicPlaylistRow) => {
+	const tracks = parsePlaylistTracks(row.tracks);
+	return {
+		name: row.name,
+		hash: row.hash,
+		trackCount: tracks.length,
+		totalDurationMs: tracks.reduce((acc, t) => acc + (Number(t.durationMs) || 0), 0),
+		updatedAt: row.updated_at,
+	};
+};
+
+export const musicPlaylists = {
+	list(token: string, hash: string = "") {
+		const rows = db.prepare("SELECT hash, name, tracks, updated_at FROM music_playlists WHERE token = ? AND hash = ? ORDER BY updated_at DESC").all(token, hash) as MusicPlaylistRow[];
+		return rows.map(playlistInfo);
+	},
+	get(token: string, hash: string, name: string): { name: string; hash: string; tracks: MusicPlaylistEntry[]; updatedAt: number } | null {
+		const row = db.prepare("SELECT hash, name, tracks, updated_at FROM music_playlists WHERE token = ? AND hash = ? AND name = ?").get(token, hash, name) as MusicPlaylistRow | null;
+		if (!row) return null;
+		return { name: row.name, hash: row.hash, tracks: parsePlaylistTracks(row.tracks), updatedAt: row.updated_at };
+	},
+	create(token: string, hash: string, name: string): boolean {
+		const now = Date.now();
+		const info = db.prepare("INSERT OR IGNORE INTO music_playlists (token, hash, name, tracks, updated_at) VALUES (?, ?, ?, ?, ?)").run(token, hash, name, "[]", now);
+		return info.changes > 0;
+	},
+	add(token: string, hash: string, name: string, entries: MusicPlaylistEntry[]): number {
+		const existing = musicPlaylists.get(token, hash, name);
+		const tracks = [...(existing?.tracks ?? []), ...entries];
+		const now = Date.now();
+		db.prepare("INSERT OR REPLACE INTO music_playlists (token, hash, name, tracks, updated_at) VALUES (?, ?, ?, ?, ?)").run(token, hash, name, JSON.stringify(tracks), now);
+		return tracks.length;
+	},
+	removeAt(token: string, hash: string, name: string, index: number): MusicPlaylistEntry | null {
+		const existing = musicPlaylists.get(token, hash, name);
+		if (!existing || index < 0 || index >= existing.tracks.length) return null;
+		const [removed] = existing.tracks.splice(index, 1);
+		db.prepare("UPDATE music_playlists SET tracks = ?, updated_at = ? WHERE token = ? AND hash = ? AND name = ?").run(JSON.stringify(existing.tracks), Date.now(), token, hash, name);
+		return removed ?? null;
+	},
+	delete(token: string, hash: string, name: string): boolean {
+		const info = db.prepare("DELETE FROM music_playlists WHERE token = ? AND hash = ? AND name = ?").run(token, hash, name);
+		return info.changes > 0;
 	},
 };
 

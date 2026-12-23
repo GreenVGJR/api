@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 const app = new Hono();
 
-import { getOrCreatePlayer, getQueue, destroyPlayer, hasActivePlayer, get247, set247, createMusicStream, formatDuration, formatTrack, fillAutoplay, isRadioActive, withPlayerNodeRetry } from "../../functions/musicPlayer.js";
+import { getOrCreatePlayer, getQueue, destroyPlayer, hasActivePlayer, get247, set247, createMusicStream, formatDuration, formatTrack, fillAutoplay, isRadioActive, withPlayerNodeRetry, clearVoteSkip, getVoteSkipState, toggleVoteSkip } from "../../functions/musicPlayer.js";
 
 type RMValue = "off" | "track" | "queue";
 const RM = {
@@ -74,6 +74,21 @@ function parseTimeMS(timeStr: string): number | null {
 
 function isActive(p: any): boolean {
 	return !!(p.playing || p.paused || p.queue.current);
+}
+
+async function getVoiceHumans(client: any, queuePlayer: any): Promise<any[] | null> {
+	const channelId = queuePlayer.voiceChannelId;
+	if (!channelId) return null;
+	let channel: any = client.channels.cache.get(channelId);
+	if (!channel) {
+		channel = (await client.channels.fetch(channelId, { force: true }).catch(() => null)) as any;
+	}
+	if (!channel?.members) return null;
+	return [...channel.members.values()].filter((m: any) => !m.user.bot);
+}
+
+function requiredVotes(eligible: number): number {
+	return Math.max(1, Math.floor(eligible / 2) + 1);
 }
 
 app.get("/pause", async (c) => {
@@ -263,6 +278,143 @@ app.get("/skip", async (c) => {
 					action: "skipped",
 					skippedTrack: skippedTrack ? formatTrack(skippedTrack, client, queue).data : null,
 					currentTrack: nextTrack ? formatTrack(nextTrack, client, queue).data : null,
+				},
+				type: { primary: "final", alt: "success" },
+			})}}`,
+		);
+	});
+});
+
+app.get("/voteSkip", async (c) => {
+	return await createMusicStream(c, async (log, s) => {
+		const token = c.req.query("token");
+		const guildId = c.req.query("guildId");
+		const userId = c.req.query("userId");
+
+		if (!token || !guildId || !userId) {
+			await s.write(`],"data":${JSON.stringify({ status: false, message: "Missing required params: token, guildId, userId", type: { primary: "error", alt: "invalid_query" } })}}`);
+			return;
+		}
+		if (await isRadioActive(token, guildId, log)) {
+			await s.write(`],"data":${JSON.stringify({ status: false, message: "Stop the player first before using this", type: { final: "error", alt: "blocked" } })}}`);
+			return;
+		}
+		if (!hasActivePlayer(token)) {
+			await s.write(`],"data":${JSON.stringify({ status: false, message: "No active player found", type: { primary: "error", alt: "inactive_player" } })}}`);
+			return;
+		}
+
+		const { client, player } = await getOrCreatePlayer(token, log);
+		const queue = getQueue(player, guildId);
+
+		if (!queue || !isActive(queue)) {
+			await s.write(`],"data":${JSON.stringify({ status: false, message: "No active queue found for this guild", type: { primary: "error", alt: "inactive_queue" } })}}`);
+			return;
+		}
+
+		const currentTrack = queue.queue.current;
+		if (!currentTrack) {
+			await s.write(`],"data":${JSON.stringify({ status: false, message: "Nothing is playing", type: { primary: "error", alt: "inactive_queue" } })}}`);
+			return;
+		}
+
+		const humans = await getVoiceHumans(client, queue);
+		if (!humans || !humans.some((m: any) => m.user.id === userId)) {
+			await s.write(`],"data":${JSON.stringify({ status: false, message: "User is not in the voice channel", type: { primary: "error", alt: "not_in_voice" } })}}`);
+			return;
+		}
+
+		const eligible = humans.length;
+		const required = requiredVotes(eligible);
+		const trackId = currentTrack.info.identifier;
+		const { voters, voted } = toggleVoteSkip(token, guildId, userId, trackId);
+		await log(`Vote skip ${voted ? "added" : "removed"} by ${userId}: ${voters.length}/${required}`);
+
+		if (voters.length >= required) {
+			const nextTrack = queue.queue.tracks[0] ?? null;
+			if (currentTrack?.info.isStream) {
+				await withPlayerNodeRetry(player, queue, log, "voteSkip", () => (queue as any).stopPlaying(false));
+			} else {
+				await withPlayerNodeRetry(player, queue, log, "voteSkip", () => queue.skip(0, false));
+			}
+			clearVoteSkip(token, guildId);
+			await log(nextTrack ? `Now playing: "${nextTrack.info.title}"` : "Queue ended");
+			await s.write(
+				`],"data":${JSON.stringify({
+					status: true,
+					data: {
+						action: "skipped",
+						trackId,
+						votes: voters.length,
+						required,
+						eligible,
+						voters,
+						skipped: true,
+						skippedTrack: formatTrack(currentTrack, client, queue).data,
+						currentTrack: nextTrack ? formatTrack(nextTrack, client, queue).data : null,
+					},
+					type: { primary: "final", alt: "success" },
+				})}}`,
+			);
+			return;
+		}
+
+		await s.write(
+			`],"data":${JSON.stringify({
+				status: true,
+				data: {
+					action: voted ? "voted" : "unvoted",
+					trackId,
+					votes: voters.length,
+					required,
+					eligible,
+					voters,
+					skipped: false,
+				},
+				type: { primary: "final", alt: "success" },
+			})}}`,
+		);
+	});
+});
+
+app.get("/voteSkip/status", async (c) => {
+	return await createMusicStream(c, async (log, s) => {
+		const token = c.req.query("token");
+		const guildId = c.req.query("guildId");
+
+		if (!token || !guildId) {
+			await s.write(`],"data":${JSON.stringify({ status: false, message: "Missing required params: token, guildId", type: { primary: "error", alt: "invalid_query" } })}}`);
+			return;
+		}
+		if (!hasActivePlayer(token)) {
+			await s.write(`],"data":${JSON.stringify({ status: false, message: "No active player found", type: { primary: "error", alt: "inactive_player" } })}}`);
+			return;
+		}
+
+		const { client, player } = await getOrCreatePlayer(token, log);
+		const queue = getQueue(player, guildId);
+
+		if (!queue || !isActive(queue)) {
+			await s.write(`],"data":${JSON.stringify({ status: false, message: "No active queue found for this guild", type: { primary: "error", alt: "inactive_queue" } })}}`);
+			return;
+		}
+
+		const currentTrack = queue.queue.current;
+		const trackId = currentTrack?.info?.identifier ?? null;
+		const humans = await getVoiceHumans(client, queue);
+		const eligible = humans?.length ?? 0;
+		const state = getVoteSkipState(token, guildId);
+		const voters = trackId && state.trackId === trackId ? state.voters : [];
+
+		await s.write(
+			`],"data":${JSON.stringify({
+				status: true,
+				data: {
+					trackId,
+					votes: voters.length,
+					required: requiredVotes(eligible),
+					eligible,
+					voters,
 				},
 				type: { primary: "final", alt: "success" },
 			})}}`,

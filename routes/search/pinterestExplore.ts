@@ -2,7 +2,7 @@ import { Hono } from "hono";
 const app = new Hono();
 
 import { pinterestExplore } from "../../functions/request.js";
-import { dispatch } from "../../functions/httpRequest.js";
+import { dispatch, parseSearchLimit, postProcessSearchResult } from "../../functions/httpRequest.js";
 
 const ALLOWED_RATIOS = ["all", "portrait", "landscape", "square"];
 
@@ -19,8 +19,9 @@ app.get("/pinterest/explore", async (c) => {
 		return c.json({ error: `Invalid ratio. Available: ${ALLOWED_RATIOS.join(", ")}` }, 202);
 	}
 
+	const limit = parseSearchLimit(c.req.query("limit"));
 	c.header("X-Route", "id.pinterest.com");
-	return await dispatch(c, () => pinterestExplore(query, rawRatio || "all"));
+	return await dispatch(c, async () => postProcessSearchResult(await pinterestExplore(query, rawRatio || "all"), { limit }));
 });
 
 export default app;

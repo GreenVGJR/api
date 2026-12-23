@@ -659,6 +659,34 @@ export function setMessageStatusSetting(token: string, guildId: string, type: st
 	messageStatusStore.set(key, current);
 }
 
+// Vote-skip state: "token:guildId" → { trackId, voters[] } for the current track.
+export const voteSkipStore: Map<string, any> = g.__vgjr_voteSkipStore || (g.__vgjr_voteSkipStore = new Map<string, any>());
+
+export function getVoteSkipState(token: string, guildId: string) {
+	return voteSkipStore.get(`${token}:${guildId}`) ?? { trackId: null, voters: [] as string[] };
+}
+
+export function toggleVoteSkip(token: string, guildId: string, userId: string, trackId: string): { voters: string[]; voted: boolean } {
+	const key = `${token}:${guildId}`;
+	let current = voteSkipStore.get(key);
+	if (!current || current.trackId !== trackId) current = { trackId, voters: [] as string[] };
+	const at = current.voters.indexOf(userId);
+	let voted: boolean;
+	if (at >= 0) {
+		current.voters.splice(at, 1);
+		voted = false;
+	} else {
+		current.voters.push(userId);
+		voted = true;
+	}
+	voteSkipStore.set(key, current);
+	return { voters: [...current.voters], voted };
+}
+
+export function clearVoteSkip(token: string, guildId: string) {
+	voteSkipStore.delete(`${token}:${guildId}`);
+}
+
 const MESSAGE_FLAGS_COMPONENTS_V2 = 1 << 15;
 const COMPONENTS_V2_TYPES = new Set([9, 10, 11, 12, 13, 14, 17]);
 const TOP_LEVEL_COMPONENT_TYPES = new Set([1, 9, 10, 12, 13, 14, 17]);
@@ -1353,6 +1381,7 @@ export async function getOrCreatePlayer(token: string, log?: (msg: string) => Pr
 
 			// ─ Manager Events ───────────────────
 			manager.on("trackStart", (p, track) => {
+				clearVoteSkip(token, p.guildId);
 				updateVoiceStatus(p, token, track).catch(() => {});
 				sendMessageStatus(client, token, p.guildId, "trackStart", track).catch(() => {});
 				cancelAutoDestroy(token);
@@ -1360,6 +1389,7 @@ export async function getOrCreatePlayer(token: string, log?: (msg: string) => Pr
 			});
 
 			manager.on("queueEnd", (p) => {
+				clearVoteSkip(token, p.guildId);
 				const settings = getVoiceStatusSettings(token, p.guildId);
 				const isActive = settings.queueEnd.status;
 				const template = settings.queueEnd.content;
@@ -1391,6 +1421,7 @@ export async function getOrCreatePlayer(token: string, log?: (msg: string) => Pr
 			});
 
 			manager.on("playerDestroy", (p) => {
+				clearVoteSkip(token, p.guildId);
 				// voiceChannelId may already be null by the time this fires, fall back to last known
 				const voiceChannelId = p.voiceChannelId ?? lastVoiceChannel.get(`${token}:${p.guildId}`);
 				if (get247(token, p.guildId)) {
@@ -1674,6 +1705,9 @@ export async function destroyPlayer(token: string): Promise<boolean> {
 	}
 	for (const [key] of messageStatusStore) {
 		if (key.startsWith(token + ":")) messageStatusStore.delete(key);
+	}
+	for (const [key] of voteSkipStore) {
+		if (key.startsWith(token + ":")) voteSkipStore.delete(key);
 	}
 
 	if (managed.destroyTimer) {

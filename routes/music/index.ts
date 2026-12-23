@@ -6,10 +6,11 @@ import disconnect from "./disconnect.js";
 import filters from "./filters.js";
 import messageStatus from "./messageStatus.js";
 import play from "./play.js";
+import playlists from "./playlists.js";
 import queue from "./queue.js";
 import radio from "./radio.js";
 import stats from "./stats.js";
 import verify from "./verify.js";
 import voiceStatus from "./voiceStatus.js";
 
-export default [connect, controls, destroy, disconnect, filters, messageStatus, play, queue, radio, stats, verify, voiceStatus] as any[];
+export default [connect, controls, destroy, disconnect, filters, messageStatus, play, playlists, queue, radio, stats, verify, voiceStatus] as any[];

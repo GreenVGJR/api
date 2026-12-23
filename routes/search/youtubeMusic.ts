@@ -2,7 +2,7 @@ import { Hono } from "hono";
 const app = new Hono();
 
 import { YTMusic } from "../../functions/request.js";
-import { dispatch } from "../../functions/httpRequest.js";
+import { dispatch, parseSearchLimit, postProcessSearchResult } from "../../functions/httpRequest.js";
 
 app.get("/youtube/music", async (c) => {
 	const query = c.req.query("q");
@@ -12,8 +12,9 @@ app.get("/youtube/music", async (c) => {
 	} else if (query === "") {
 		return c.json({ error: "Nothing to do" }, 202);
 	}
+	const limit = parseSearchLimit(c.req.query("limit"));
 	c.header("X-Route", "m.youtube.com, www.youtube.com, jnn-pa.googleapis.com");
-	return await dispatch(c, () => YTMusic(query, mix));
+	return await dispatch(c, async () => postProcessSearchResult(await YTMusic(query, mix), { limit }));
 });
 
 export default app;

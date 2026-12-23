@@ -1420,7 +1420,7 @@ const flickrApiGet = async (url: string): Promise<{ status: number; json: any | 
 	}
 	return { status: lastStatus, json: null, text: lastText };
 };
-export const Flickr = async function Flickr(que: string, refresh_auth?: boolean, limit_number: number = 10): Promise<any> {
+export const Flickr = async function Flickr(que: string, refresh_auth?: boolean, limit_number: number = 10, opts?: { sort?: string; safe?: string }): Promise<any> {
 	if (!que) return null;
 
 	if (refresh_auth || !keyflickr) {
@@ -1428,7 +1428,9 @@ export const Flickr = async function Flickr(que: string, refresh_auth?: boolean,
 	}
 
 	try {
-		const searchRes = await flickrApiGet(`https://api.flickr.com/services/rest/?method=flickr.photos.search&api_key=${keyflickr}&format=json&nojsoncallback=1&tags=${encodeURIComponent(que)}&per_page=${limit_number}`);
+		const sortParam = opts?.sort ? `&sort=${encodeURIComponent(opts.sort)}` : "";
+		const safeParam = opts?.safe ? `&safe_search=${encodeURIComponent(opts.safe)}` : "";
+		const searchRes = await flickrApiGet(`https://api.flickr.com/services/rest/?method=flickr.photos.search&api_key=${keyflickr}&format=json&nojsoncallback=1&tags=${encodeURIComponent(que)}&per_page=${limit_number}${sortParam}${safeParam}`);
 
 		if (searchRes.status === 403) {
 			return {
@@ -1437,7 +1439,7 @@ export const Flickr = async function Flickr(que: string, refresh_auth?: boolean,
 		}
 
 		if (searchRes.status === 401 && !refresh_auth) {
-			return await Flickr(que, true, limit_number);
+			return await Flickr(que, true, limit_number, opts);
 		}
 
 		if (!searchRes.json) {
@@ -1680,6 +1682,7 @@ export const YTVideo = async function YTVideo(que: string, deepSearch: boolean =
 								url: "https://www.youtube.com/" + k?.macroMarkersListItemRenderer?.onTap?.commandMetadata?.webCommandMetadata?.url,
 							})) || null,
 						isLive: a?.badges?.some((bad: any) => bad?.metadataBadgeRenderer?.icon?.iconType === "LIVE") || false,
+						verified: /CHECK_CIRCLE|VERIFIED/.test(JSON.stringify(a?.badges || "") + JSON.stringify(a?.ownerText || "") + JSON.stringify(a?.longBylineText || "")),
 						isATV: ((a.detailedMetadataSnippets?.[0]?.snippetText?.runs?.map((b: any) => b.text).join("") || "")?.startsWith("Provided to YouTube by ") && a.thumbnailOverlays?.[0]?.thumbnailOverlayTimeStatusRenderer?.icon?.iconType === "MUSIC") || false,
 						isMix: !!a?.navigationEndpoint?.watchEndpoint?.playlistId,
 						isShorts: SHORTS_URL_RE.test(a.navigationEndpoint?.commandMetadata?.webCommandMetadata?.url || ""),
@@ -1712,6 +1715,7 @@ export const YTVideo = async function YTVideo(que: string, deepSearch: boolean =
 					owners: {},
 					timeChapters: null,
 					isLive: false,
+					verified: false,
 					isATV: false,
 					isMix: false,
 					isShorts: true,
@@ -2117,7 +2121,7 @@ export const YTPlaylist = async function YTPlaylist(que: string) {
 		return null;
 	}
 };
-export const SCMusic = async function SCMusic(que: string, refresh_auth?: boolean, limit_number: number = 1): Promise<any> {
+export const SCMusic = async function SCMusic(que: string, refresh_auth?: boolean, limit_number: number = 1, type: string = "track"): Promise<any> {
 	if (!que) return null;
 
 	if (refresh_auth || !keysc) {
@@ -2125,23 +2129,28 @@ export const SCMusic = async function SCMusic(que: string, refresh_auth?: boolea
 	}
 
 	try {
+		const seg = type === "user" ? "users" : type === "playlist" ? "playlists" : type === "album" ? "albums" : "tracks";
 		const [per, per2] = await Promise.all([
-			fetch(`https://api-v2.soundcloud.com/search/tracks?q=${encodeURIComponent(que)}&client_id=${keysc}&limit=${limit_number}&linked_partitioning=0`, {
+			fetch(`https://api-v2.soundcloud.com/search/${seg}?q=${encodeURIComponent(que)}&client_id=${keysc}&limit=${limit_number}&linked_partitioning=0`, {
 				headers: commonHeaders,
 			}),
-			fetch(`https://mobi.soundcloud.com/search/tracks?q=${encodeURIComponent(que)}`, {
-				headers: commonHeaders,
-			}),
+			type === "track"
+				? fetch(`https://mobi.soundcloud.com/search/tracks?q=${encodeURIComponent(que)}`, {
+						headers: commonHeaders,
+					})
+				: Promise.resolve(null),
 		]);
 
 		if (per.status === 401 && !refresh_auth) {
-			return await SCMusic(que, true, limit_number);
+			return await SCMusic(que, true, limit_number, type);
 		}
 		const pes = per.status === 200 ? await per.json() : null;
 		let testpes: any = {};
 		try {
-			const per2Text = await per2.text();
-			testpes = parseScriptJsonAfter(per2Text, 'type="application/json">');
+			if (per2) {
+				const per2Text = await per2.text();
+				testpes = parseScriptJsonAfter(per2Text, 'type="application/json">');
+			}
 		} catch {}
 		const entities = testpes?.props?.pageProps?.initialStoreState?.entities || {};
 		const trackData = Object.values(entities?.tracks || {})
@@ -2729,10 +2738,11 @@ export const ShazamLyrics = async function ShazamLyrics(que: string, refresh_aut
 		return null;
 	}
 };
-export const Deezer = async function Deezer(que: string, limits: number = 1) {
+export const Deezer = async function Deezer(que: string, limits: number = 1, type?: string) {
 	if (!que) return null;
 	try {
-		const pull = await fetch(`https://api.deezer.com/search?limit=${limits}&q=${encodeURIComponent(que)}`, {
+		const path = type && ["track", "album", "artist", "playlist"].includes(type) ? `search/${type}` : "search";
+		const pull = await fetch(`https://api.deezer.com/${path}?limit=${limits}&q=${encodeURIComponent(que)}`, {
 			headers: commonHeaders,
 		});
 		const res: any = await pull.json();
@@ -3711,7 +3721,7 @@ export const QQLyrics = async function QQLyrics(que: string): Promise<any> {
 		return null;
 	}
 };
-export const Tidal = async function Tidal(que: string, refresh?: boolean, limits: number = 1): Promise<any> {
+export const Tidal = async function Tidal(que: string, refresh?: boolean, limits: number = 1, type: string = "tracks"): Promise<any> {
 	if (!que) return null;
 
 	if (!keybearer || refresh) {
@@ -3719,7 +3729,8 @@ export const Tidal = async function Tidal(que: string, refresh?: boolean, limits
 	}
 
 	try {
-		const pull = await fetch(`https://api.tidal.com/v1/search/tracks?countryCode=US&locale=en_US&limit=${limits}&offset=0&query=${encodeURIComponent(que)}`, {
+		const seg = ["tracks", "albums", "artists", "playlists", "videos"].includes(type) ? type : "tracks";
+		const pull = await fetch(`https://api.tidal.com/v1/search/${seg}?countryCode=US&locale=en_US&limit=${limits}&offset=0&query=${encodeURIComponent(que)}`, {
 			headers: {
 				...commonHeaders,
 				Accept: "application/json",
@@ -3740,7 +3751,7 @@ export const Tidal = async function Tidal(que: string, refresh?: boolean, limits
 			try {
 				await pull.body?.cancel();
 			} catch {}
-			return await Tidal(que, true, limits);
+			return await Tidal(que, true, limits, type);
 		}
 
 		if (!pull.ok) {
@@ -6321,10 +6332,10 @@ export const Shutterstock = async function Shutterstock(que: string) {
 		return null;
 	}
 };
-export const Unsplash = async function Unsplash(que: string) {
+export const Unsplash = async function Unsplash(que: string, orientation?: string) {
 	if (!que) return null;
 
-	const napiUrl = `https://unsplash.com/napi/search/photos?page=1&per_page=20&query=${encodeURIComponent(que)}&xp=search-affiliate%3Aexperiment`;
+	const napiUrl = `https://unsplash.com/napi/search/photos?page=1&per_page=20&query=${encodeURIComponent(que)}&xp=search-affiliate%3Aexperiment${orientation ? `&orientation=${orientation}` : ""}`;
 
 	const doFetch = (cookie?: string) =>
 		fetch(napiUrl, {
@@ -6349,7 +6360,7 @@ export const Unsplash = async function Unsplash(que: string) {
 				const cookie = await qcq_6uj();
 				if (cookie) {
 					unsplashWafCookie = cookie;
-					return await Unsplash(que);
+					return await Unsplash(que, orientation);
 				}
 			}
 		}
@@ -6375,11 +6386,11 @@ export const Unsplash = async function Unsplash(que: string) {
 		return null;
 	}
 };
-export const Pixiv = async function Pixiv(que: string) {
+export const Pixiv = async function Pixiv(que: string, opts?: { order?: string; mode?: string }) {
 	if (!que) return null;
 
 	try {
-		const per = await fetch(`https://www.pixiv.net/ajax/search/artworks/${encodeURIComponent(que)}?word=${encodeURIComponent(que)}&order=date_d&mode=all&p=1&csw=0&s_mode=s_tag&type=all&ai_type=0&lang=en`, {
+		const per = await fetch(`https://www.pixiv.net/ajax/search/artworks/${encodeURIComponent(que)}?word=${encodeURIComponent(que)}&order=${encodeURIComponent(opts?.order || "date_d")}&mode=${encodeURIComponent(opts?.mode || "all")}&p=1&csw=0&s_mode=s_tag&type=all&ai_type=0&lang=en`, {
 			headers: commonHeaders,
 		});
 
@@ -6422,7 +6433,7 @@ export const DiscordServers = async function DiscordServers(que: string) {
 		return null;
 	}
 };
-export const BilibiliGlobal = async function BilibiliGlobal(que: string) {
+export const BilibiliGlobal = async function BilibiliGlobal(que: string, type: string = "video", order?: string) {
 	if (!que) return null;
 
 	try {
@@ -6431,9 +6442,10 @@ export const BilibiliGlobal = async function BilibiliGlobal(que: string) {
 			keyword: que,
 			page: "1",
 			pagesize: "10",
-			search_type: "video",
+			search_type: type,
 			highlight: "1",
 			wts,
+			...(order ? { order } : {}),
 		};
 		const signedPayload = Object.entries(baseParams)
 			.sort(([a], [b]) => a.localeCompare(b))
@@ -6457,8 +6469,9 @@ export const BilibiliGlobal = async function BilibiliGlobal(que: string) {
 		}
 
 		const res: any = await per.json();
+		const prefix = type === "user" ? "bili_user" : type;
 		return {
-			data: res?.data?.result?.find((f: any) => /^video/.test(f?.result_type || ""))?.data || null,
+			data: res?.data?.result?.find((f: any) => new RegExp(`^${prefix}`).test(f?.result_type || ""))?.data || res?.data?.result?.find((f: any) => Array.isArray(f?.data))?.data || null,
 		};
 	} catch (e) {
 		console.error(e);
@@ -6539,11 +6552,11 @@ export const Twitch = async function Twitch(que: string) {
 		const bodyhttp = [
 			{
 				operationName: "SearchResultsPage_SearchResults",
-				variables: { query: que, includeIsDJ: true, platform: "web" },
+				variables: { platform: "web", query: que, options: { targets: null, shouldSkipDiscoveryControl: false }, requestID: crypto.randomUUID() },
 				extensions: {
 					persistedQuery: {
 						version: 1,
-						sha256Hash: "7f3580f6ac6cd8aa1424cff7c974a07143827d6fa36bba1b54318fe7f0b68dc5",
+						sha256Hash: "ee645fed322a59291288b848838f8c307451462ae10e78c66e8e8a11297447f4",
 					},
 				},
 			},
@@ -6939,11 +6952,12 @@ export const ThreadUser = async function ThreadUser(que: string) {
 		return null;
 	}
 };
-export const Pexels = async function Pexels(que: string) {
+export const Pexels = async function Pexels(que: string, opts?: { orientation?: string; size?: string; color?: string }) {
 	if (!que) return null;
 
 	try {
-		const response = await fetch(`https://api.pexels.com/en-us/api/v2/search?per_page=20&query=${encodeURIComponent(que)}`, {
+		const extraQs = `${opts?.orientation ? `&orientation=${opts.orientation}` : ""}${opts?.size ? `&size=${opts.size}` : ""}${opts?.color ? `&color=${opts.color}` : ""}`;
+		const response = await fetch(`https://api.pexels.com/en-us/api/v2/search?per_page=20&query=${encodeURIComponent(que)}${extraQs}`, {
 			headers: {
 				...commonHeaders,
 				"Secret-Key": process.env.PEXELS || "",
@@ -8839,13 +8853,15 @@ export const RobloxUsers = async function RobloxUsers(que: string) {
 };
 // Have TLS Fingerprint, require http2 or above
 // Recommended using Firefox UA as it's get less bot signal
-export const Bandcamp = async function Bandcamp(que: string) {
+export const Bandcamp = async function Bandcamp(que: string, type?: string) {
 	if (!que) return null;
 
 	try {
+		// Filter codes match the site's own item_type radios: a=albums, b=artists & labels, t=tracks, f=fans, ""=all.
+		const searchFilter = type === "album" ? "a" : type === "artist" ? "b" : type === "fan" ? "f" : type === "all" ? "" : "t";
 		const body = {
 			search_text: que,
-			search_filter: "t",
+			search_filter: searchFilter,
 			full_page: false,
 		};
 
@@ -10217,20 +10233,69 @@ const twitterResolveId = async function twitterResolveId(que: string): Promise<s
 	}
 	return null;
 };
-const twitterFetchSyndication = async function twitterFetchSyndication(id: string): Promise<any> {
-	const pul = await fetch(`https://cdn.syndication.twimg.com/tweet-result?id=${encodeURIComponent(id)}&lang=en&token=abc`, {
-		headers: commonHeaders,
-	});
-	if (!pul.ok) return { error: "Item not found" };
-	let data: any = null;
+// Syndication now answers 403 to static tokens, so tweets come from the
+// GraphQL TweetResultByRestId payload (same source as infoTwitterTweet),
+// adapted into the shape the video/photo pickers below expect.
+const twitterAdaptLegacy = function twitterAdaptLegacy(legacy: any): any {
+	if (!legacy || typeof legacy !== "object") return null;
+	const media: any[] = legacy.extended_entities?.media || legacy.entities?.media || [];
+	const firstVideo = media.find((m: any) => m?.type === "video" || m?.type === "animated_gif");
+	const quoted = legacy.quoted_status_result?.result?.legacy;
+	return {
+		video: firstVideo ? { variants: firstVideo.video_info?.variants || [], poster: firstVideo.media_url_https } : undefined,
+		mediaDetails: media.map((m: any) => ({
+			type: m.type,
+			media_url_https: m.media_url_https,
+			video: m.video_info ? { variants: m.video_info.variants || [] } : undefined,
+		})),
+		photos: media.filter((m: any) => m.type === "photo").map((m: any) => ({ url: m.media_url_https })),
+		quoted_tweet: quoted ? twitterAdaptLegacy(quoted) : undefined,
+	};
+};
+const twitterFetchGraphQL = async function twitterFetchGraphQL(id: string): Promise<any> {
 	try {
-		data = await pul.json();
+		if (!twitterObj?.TweetResultByRestId?.[0]) await twitterKey("TweetResultByRestId");
+		const queryId = twitterObj?.TweetResultByRestId?.[0];
+		if (!queryId) return null;
+		const features = JSON.stringify(twitterObj.TweetResultByRestId[1]);
+		const variables = JSON.stringify({
+			tweetId: id,
+			includePromotedContent: false,
+			withBirdwatchNotes: true,
+			withVoice: true,
+			withCommunity: true,
+		});
+		const res = await fetch(`https://api.x.com/graphql/${queryId}/TweetResultByRestId?variables=${encodeURIComponent(variables)}&features=${encodeURIComponent(features)}`, {
+			headers: {
+				...commonHeaders,
+				"content-type": "application/json",
+				authorization: "Bearer " + twitterAuth,
+				"x-client-transaction-id": twitterObj.TweetResultByRestId[2],
+			},
+		});
+		if (res.status !== 200) return null;
+		const j: any = await res.json().catch(() => null);
+		// Quoted/retweeted media hangs off the Tweet object, not its legacy.
+		const adaptResult = (resObj: any): any => {
+			let r = resObj;
+			if (r?.__typename === "TweetWithVisibilityResults") r = r.tweet;
+			if (!r?.legacy) return null;
+			const adapted = twitterAdaptLegacy(r.legacy);
+			const nested = r?.quoted_status_result?.result || r?.retweeted_status_result?.result;
+			if (nested) {
+				const nestedAdapted = adaptResult(nested);
+				if (nestedAdapted) adapted.quoted_tweet = nestedAdapted;
+			}
+			return adapted;
+		};
+		return adaptResult(j?.data?.tweetResult?.result);
 	} catch {
-		return { error: "Item not found" };
+		return null;
 	}
-	if (!data || typeof data !== "object") return { error: "Item not found" };
-	if (data?.tombstone?.text?.text) return { error: data.tombstone.text.text };
-	return { data };
+};
+const twitterFetchSyndication = async function twitterFetchSyndication(id: string): Promise<any> {
+	const gql = await twitterFetchGraphQL(id);
+	return gql ? { data: gql } : { error: "Item not found" };
 };
 const twitterCollectImages = function twitterCollectImages(root: any): string[] {
 	const urls: string[] = [];
@@ -15473,7 +15538,7 @@ export const CrunchySearch = async function CrunchySearch(que: string, refresh_a
 		return null;
 	}
 };
-export const SafeBooru = async function SafeBooru(que: string) {
+export const SafeBooru = async function SafeBooru(que: string, page: number = 1) {
 	if (!que) return null;
 
 	const query = que.trim().replace(/\s+/g, " ");
@@ -15482,7 +15547,7 @@ export const SafeBooru = async function SafeBooru(que: string) {
 		const terms = query.split(/\s+/).filter(Boolean);
 
 		if (terms.length > 1) {
-			const req2 = await fetch(`https://safebooru.org/index.php?page=dapi&s=post&q=index&json=1&tags=${encodeURIComponent(terms.join(" "))}&limit=100`, {
+			const req2 = await fetch(`https://safebooru.org/index.php?page=dapi&s=post&q=index&json=1&tags=${encodeURIComponent(terms.join(" "))}&limit=100${page > 1 ? `&pid=${page - 1}` : ""}`, {
 				headers: commonHeaders,
 			});
 			if (req2.status === 403) {
@@ -15531,7 +15596,7 @@ export const SafeBooru = async function SafeBooru(que: string) {
 
 		const finalres = await Promise.allSettled(
 			parseres.map(async (e: any) => {
-				const req2 = await fetch(`https://safebooru.org/index.php?page=dapi&s=post&q=index&json=1&tags=${encodeURIComponent(e.value)}&limit=100`, {
+				const req2 = await fetch(`https://safebooru.org/index.php?page=dapi&s=post&q=index&json=1&tags=${encodeURIComponent(e.value)}&limit=100${page > 1 ? `&pid=${page - 1}` : ""}`, {
 					headers: commonHeaders,
 				});
 
@@ -15556,7 +15621,7 @@ export const SafeBooru = async function SafeBooru(que: string) {
 		return null;
 	}
 };
-export const Konachan = async function Konachan(que: string) {
+export const Konachan = async function Konachan(que: string, opts?: { page?: number; order?: string }) {
 	if (!que) return null;
 
 	try {
@@ -15581,7 +15646,9 @@ export const Konachan = async function Konachan(que: string) {
 
 		const finalres = await Promise.allSettled(
 			specificTags.map(async (tag: string) => {
-				const req2 = await fetch(`https://konachan.net/post.json?limit=20&tags=${encodeURIComponent(tag)}`, {
+				const orderSuffix = opts?.order && opts.order !== "date" ? ` order:${opts.order}` : "";
+				const pageParam = opts?.page && opts.page > 1 ? `&page=${opts.page}` : "";
+				const req2 = await fetch(`https://konachan.net/post.json?limit=20&tags=${encodeURIComponent(tag + orderSuffix)}${pageParam}`, {
 					headers: commonHeaders,
 				});
 
@@ -15602,7 +15669,7 @@ export const Konachan = async function Konachan(que: string) {
 		return null;
 	}
 };
-export const Rule34 = async function Rule34(que: string) {
+export const Rule34 = async function Rule34(que: string, page: number = 1) {
 	if (!que) return null;
 
 	const query = que.trim().replace(/\s+/g, " ");
@@ -15672,7 +15739,7 @@ export const Rule34 = async function Rule34(que: string) {
 			for (let attempt = 0; attempt < 20; attempt++) {
 				let html = "";
 				try {
-					const listRes: any = await session.get(`https://rule34.xxx/index.php?page=post&s=list&tags=${encodeURIComponent(tag)}`, {
+					const listRes: any = await session.get(`https://rule34.xxx/index.php?page=post&s=list&tags=${encodeURIComponent(tag)}${page > 1 ? `&pid=${page - 1}` : ""}`, {
 						headers: { ...commonHeaders, "Sec-Fetch-Site": "same-origin" },
 					});
 					html = typeof listRes?.text === "string" ? listRes.text : "";
@@ -15742,7 +15809,7 @@ export const Rule34 = async function Rule34(que: string) {
 		return null;
 	}
 };
-export const Danbooru = async function Danbooru(que: string) {
+export const Danbooru = async function Danbooru(que: string, opts?: { page?: number; order?: string }) {
 	if (!que) return null;
 
 	const ajaxHeaders = {
@@ -15795,8 +15862,12 @@ export const Danbooru = async function Danbooru(que: string) {
 
 			const finalres = await Promise.allSettled(
 				tags.map(async (t: any) => {
-					const tagQuery = encodeURIComponent(t.tag).replace(/\(/g, "%28").replace(/\)/g, "%29");
-					const req2: any = await session.get(`https://danbooru.donmai.us/posts.json?tags=${tagQuery}&limit=20`, {
+					const orderSuffix = opts?.order && opts.order !== "date" ? ` order:${opts.order}` : "";
+					const tagQuery = encodeURIComponent(t.tag + orderSuffix)
+						.replace(/\(/g, "%28")
+						.replace(/\)/g, "%29");
+					const pageParam = opts?.page && opts.page > 1 ? `&page=${opts.page}` : "";
+					const req2: any = await session.get(`https://danbooru.donmai.us/posts.json?tags=${tagQuery}&limit=20${pageParam}`, {
 						headers: ajaxHeaders,
 					});
 
@@ -15827,11 +15898,12 @@ export const Danbooru = async function Danbooru(que: string) {
 		return null;
 	}
 };
-export const Tumblr = async (query: string): Promise<any> => {
+export const Tumblr = async (query: string, sort?: string): Promise<any> => {
 	if (!query) return null;
 
 	try {
-		const res = await fetch(`https://api.tumblr.com/v2/timeline/search?limit=40&query=${encodeURIComponent(query)}&mode=recent&timeline_type=post&post_role=any&reblog_info=true&notes_info=true&days=0&npf=true`, {
+		const mode = sort === "top" ? "top" : "recent";
+		const res = await fetch(`https://api.tumblr.com/v2/timeline/search?limit=40&query=${encodeURIComponent(query)}&mode=${mode}&timeline_type=post&post_role=any&reblog_info=true&notes_info=true&days=0&npf=true`, {
 			headers: {
 				...commonHeaders,
 				Authorization: "Bearer " + keytumblr,
@@ -15857,14 +15929,15 @@ export const Tumblr = async (query: string): Promise<any> => {
 		return null;
 	}
 };
-export const googleImgSearch = async (query: string, sort: string = "relevance"): Promise<any> => {
+export const googleImgSearch = async (query: string, sort: string = "relevance", safe?: string): Promise<any> => {
 	if (!query) return null;
 
 	try {
 		const dateRestrictParam = sort === "latest" ? "&dateRestrict=d1" : "";
+		const safeParam = safe ? `&safe=${safe}` : "";
 
 		const fetchPage = (start: number) => {
-			return fetch(`https://www.googleapis.com/customsearch/v1?q=${encodeURIComponent(query)}&prettyPrint=false&searchType=image&num=10&start=${start}${dateRestrictParam}&cx=${process.env.GOOG_CX}`, {
+			return fetch(`https://www.googleapis.com/customsearch/v1?q=${encodeURIComponent(query)}&prettyPrint=false&searchType=image&num=10&start=${start}${dateRestrictParam}${safeParam}&cx=${process.env.GOOG_CX}`, {
 				headers: {
 					...commonHeaders,
 					Referer: process.env.GOOG_RX || "",
@@ -16757,7 +16830,14 @@ const googleWebSearchFor = async (query: string, url: string, parse: (html: stri
 	}
 };
 export const googleWebSearch = async (query: string): Promise<any> => googleWebSearchFor(query, `https://www.google.com/search?q=${encodeURIComponent(query)}&udm=web`);
-export const googleImgWebSearch = async (query: string): Promise<any> => googleWebSearchFor(query, `https://www.google.com/search?q=${encodeURIComponent(query)}&udm=2&tbm=isch&tbs=imgo:1`, parseGoogleImageItems, 100, "imageUrl");
+export const googleImgWebSearch = async (query: string, filters?: { size?: string; color?: string; imgtype?: string; time?: string }): Promise<any> => {
+	const tbsParts = ["imgo:1"];
+	if (filters?.size) tbsParts.push(filters.size);
+	if (filters?.color) tbsParts.push(filters.color);
+	if (filters?.imgtype) tbsParts.push(filters.imgtype);
+	if (filters?.time) tbsParts.push(filters.time);
+	return googleWebSearchFor(query, `https://www.google.com/search?q=${encodeURIComponent(query)}&udm=2&tbm=isch&tbs=${tbsParts.join(",")}`, parseGoogleImageItems, 100, "imageUrl");
+};
 const yahooDecodeResultUrl = (href: string): string | null => {
 	if (!href) return null;
 	const ru = /\/RU=([^/]+)\//.exec(href)?.[1];
@@ -18555,10 +18635,11 @@ export const stockCake = async function stockCake(query: string) {
 		return null;
 	}
 };
-export const Pixabay = async function Pixabay(query: string) {
+export const Pixabay = async function Pixabay(query: string, opts?: { orientation?: string; order?: string }) {
 	if (!query) return null;
 	try {
-		const req = await fetch(`https://pixabay.com/en/images/search/${encodeURIComponent(query)}/?pagi=1`, {
+		const extraQs = `${opts?.orientation ? `&orientation=${opts.orientation}` : ""}${opts?.order ? `&order=${opts.order}` : ""}`;
+		const req = await fetch(`https://pixabay.com/en/images/search/${encodeURIComponent(query)}/?pagi=1${extraQs}`, {
 			headers: {
 				...commonHeaders,
 				Accept: "application/json",
@@ -19488,10 +19569,19 @@ export const DiscordDeleteAutomod = async (token: string, guildId: string, ruleI
 		return { error: e.message || "Something just happened" };
 	}
 };
-export const RadioSearch = async function RadioSearch(query: string) {
+export const RadioSearch = async function RadioSearch(query: string, opts?: { tag?: string; codec?: string; bitrateMin?: number; limit?: number }) {
 	if (!query) return null;
 	try {
-		const res = await fetch(`https://all.api.radio-browser.info/json/stations/search?name=${encodeURIComponent(query)}&limit=25&order=votes&reverse=true`, {
+		const qs = new URLSearchParams({
+			name: query,
+			limit: String(opts?.limit ?? 25),
+			order: "votes",
+			reverse: "true",
+		});
+		if (opts?.tag) qs.append("tag", opts.tag);
+		if (opts?.codec) qs.append("codec", opts.codec);
+		if (opts?.bitrateMin) qs.append("bitrateMin", String(opts.bitrateMin));
+		const res = await fetch(`https://all.api.radio-browser.info/json/stations/search?${qs.toString()}`, {
 			headers: commonHeaders,
 		});
 		let data: any;

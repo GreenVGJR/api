@@ -10225,9 +10225,10 @@ export const ThreadsPhoto = async function ThreadsPhoto(que: string) {
 	}
 };
 const twitterResolveId = async function twitterResolveId(que: string): Promise<string | null> {
-	const direct = String(que).match(/\/status\/(\d+)/)?.[1];
+	const s = String(que);
+	const direct = s.match(/\/status\/(\d+)/)?.[1] || s.match(/\/i\/cards\/tfw\/v1\/(\d+)/)?.[1] || s.match(/\/i\/videos\/(?:tweet\/)?(\d+)/)?.[1] || (/^\d{10,}$/.test(s.trim()) ? s.trim() : null);
 	if (direct) return direct;
-	if (/t\.co\//.test(String(que))) {
+	if (/t\.co\//.test(s)) {
 		const resolved = await resolveShareUrl(que);
 		return resolved.match(/\/status\/(\d+)/)?.[1] || null;
 	}

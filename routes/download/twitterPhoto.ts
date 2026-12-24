@@ -17,7 +17,7 @@ app.get("/twitter/photo", async (c) => {
 		recordRequestLog(c, 404);
 		return c.json({ error: result?.error || "Photos not found" }, 404);
 	}
-	c.header("X-Route", "cdn.syndication.twimg.com");
+	c.header("X-Route", "api.x.com");
 	recordRequestLog(c, 200);
 	return c.json({ urls: result.urls, type: "image" });
 });

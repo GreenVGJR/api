@@ -10241,7 +10241,6 @@ const twitterAdaptLegacy = function twitterAdaptLegacy(legacy: any): any {
 	if (!legacy || typeof legacy !== "object") return null;
 	const media: any[] = legacy.extended_entities?.media || legacy.entities?.media || [];
 	const firstVideo = media.find((m: any) => m?.type === "video" || m?.type === "animated_gif");
-	const quoted = legacy.quoted_status_result?.result?.legacy;
 	return {
 		video: firstVideo ? { variants: firstVideo.video_info?.variants || [], poster: firstVideo.media_url_https } : undefined,
 		mediaDetails: media.map((m: any) => ({
@@ -10250,7 +10249,6 @@ const twitterAdaptLegacy = function twitterAdaptLegacy(legacy: any): any {
 			video: m.video_info ? { variants: m.video_info.variants || [] } : undefined,
 		})),
 		photos: media.filter((m: any) => m.type === "photo").map((m: any) => ({ url: m.media_url_https })),
-		quoted_tweet: quoted ? twitterAdaptLegacy(quoted) : undefined,
 	};
 };
 const twitterFetchGraphQL = async function twitterFetchGraphQL(id: string): Promise<any> {

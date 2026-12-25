@@ -1106,6 +1106,7 @@ app.get("/play", async (c) => {
 							await guildPlayer.connect();
 							if (currentTrack) guildPlayer.queue.current = currentTrack as any;
 							if (queuedTracks.length) (guildPlayer.queue as any).tracks = queuedTracks;
+							await guildPlayer.queue.utils.save().catch(() => {});
 						}
 						nodeReady = await waitForNodeSession(guildPlayer.node, 10_000);
 					}

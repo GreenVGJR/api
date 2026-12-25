@@ -56,6 +56,56 @@ function patchNodeClose(node: any) {
 	};
 }
 
+/** Plain, JSON-safe requester (discord.js User objects carry client refs). Keeps our custom marker fields. */
+function plainRequester(requester: any): any {
+	if (!requester || typeof requester !== "object") return requester ?? undefined;
+	const base: any = requesterFromUser(requester);
+	const out: any = base ? { ...base } : { id: requester.id != null ? String(requester.id) : undefined };
+	if (typeof requester.guildId === "string") out.guildId = requester.guildId;
+	if (typeof requester.voiceChannelId === "string") out.voiceChannelId = requester.voiceChannelId;
+	if (typeof requester.isAutoplay === "boolean") out.isAutoplay = requester.isAutoplay;
+	for (const k of Object.keys(out)) if (out[k] === undefined) delete out[k];
+	return out;
+}
+
+function safePlain(value: any): any {
+	if (value === null || typeof value !== "object") return value;
+	try {
+		const seen = new WeakSet<object>();
+		return JSON.parse(
+			JSON.stringify(value, (_k, v) => {
+				if (v && typeof v === "object") {
+					if (seen.has(v)) return undefined;
+					seen.add(v);
+				}
+				return v;
+			}),
+		);
+	} catch {
+		return undefined;
+	}
+}
+
+/** Guilds whose node session just resumed (per manager), so auto-resume doesn't double-play them. */
+const resumedGuildsByManager = new WeakMap<object, Map<string, number>>();
+function markResumed(manager: any, guildId: string): void {
+	let map = resumedGuildsByManager.get(manager);
+	if (!map) {
+		map = new Map();
+		resumedGuildsByManager.set(manager, map);
+	}
+	map.set(guildId, Date.now());
+}
+function isRecentlyResumed(manager: any, guildId: string): boolean {
+	const ts = resumedGuildsByManager.get(manager)?.get(guildId);
+	if (!ts) return false;
+	if (Date.now() - ts > 30_000) {
+		resumedGuildsByManager.get(manager)?.delete(guildId);
+		return false;
+	}
+	return true;
+}
+
 const transientFetchCodes = new Set(["ECONNRESET", "ETIMEDOUT", "ECONNREFUSED", "EPIPE", "UND_ERR_SOCKET"]);
 
 /** A node is only usable for playback once its WS `ready` op assigned a sessionId (search over REST works earlier). */
@@ -999,6 +1049,8 @@ function findPlayerCapableNode(manager: any, excludedNodeId: string, track: any)
 
 /** Re-connect voice and resume the current track on a player, used after node switches. */
 function autoResumePlayer(player: LavalinkPlayer, reason: string) {
+	const manager: any = (player as any).LavalinkManager;
+	if (isRecentlyResumed(manager, player.guildId)) return; // node session resumed — playback already ongoing node-side
 	// Re-connect voice to send voice state to the new Lavalink session before resuming.
 	if (!player.voiceChannelId) return;
 	player
@@ -1007,6 +1059,7 @@ function autoResumePlayer(player: LavalinkPlayer, reason: string) {
 			// Wait for voice state updates to reach the node before playing
 			await new Promise((r) => setTimeout(r, 2500));
 
+			if (isRecentlyResumed(manager, player.guildId)) return;
 			if (player.queue.current) {
 				if (!(await waitForNodeSession(player.node, 10_000))) {
 					warnMusicThrottled(`resume-node:${player.guildId}`, `Auto-resume (${reason}) skipped for guild ${player.guildId}: Lavalink node "${player.node?.id || "?"}" not ready (no session)`, 30_000);
@@ -1246,6 +1299,7 @@ export async function getOrCreatePlayer(token: string, log?: (msg: string) => Pr
 				autoSkip: true,
 				playerOptions: {
 					defaultSearchPlatform: "ytmsearch",
+					requesterTransformer: (requester: any) => plainRequester(requester),
 					onDisconnect: {
 						autoReconnect: false, // We handle this ourselves in the node connect event
 						destroyPlayer: false,
@@ -1379,6 +1433,41 @@ export async function getOrCreatePlayer(token: string, log?: (msg: string) => Pr
 				}
 			};
 
+			// ─ Player State Saves (for session resuming) ──
+			// globalThis-backed like the other music state above, so saves survive --hot module reloads.
+			const playerSaveAt: Map<string, number> = (g[`__vgjr_playerSaveAt:${token}`] ||= new Map());
+			const playerSaves: Map<string, any> = (g[`__vgjr_playerSaves:${token}`] ||= new Map());
+			const savePlayerState = (p: any, force = false) => {
+				try {
+					if (!p?.guildId) return;
+					const now = Date.now();
+					if (!force && now - (playerSaveAt.get(p.guildId) ?? 0) < 5000) return;
+					playerSaveAt.set(p.guildId, now);
+					playerSaves.set(p.guildId, {
+						guildId: p.guildId,
+						voiceChannelId: p.voiceChannelId ?? null,
+						options: {
+							selfDeaf: p.options?.selfDeaf,
+							selfMute: p.options?.selfMute,
+							applyVolumeAsFilter: p.options?.applyVolumeAsFilter,
+							instaUpdateFiltersFix: p.options?.instaUpdateFiltersFix,
+							vcRegion: p.options?.vcRegion,
+						},
+						volume: p.volume,
+						repeatMode: p.repeatMode,
+						paused: p.paused,
+						playing: p.playing,
+						filters: safePlain(p.filterManager?.data),
+						equalizer: safePlain(p.filterManager?.equalizerBands),
+						custom: { autoplay: !!p.get?.("autoplay"), isRadio: !!p.get?.("__isRadio") },
+						nodeId: p.node?.id,
+						savedAt: now,
+					});
+				} catch {}
+			};
+			manager.on("playerUpdate", (_old: any, p: any) => savePlayerState(p));
+			manager.on("playerClientUpdate", (_old: any, p: any) => savePlayerState(p, true));
+
 			// ─ Manager Events ───────────────────
 			manager.on("trackStart", (p, track) => {
 				clearVoteSkip(token, p.guildId);
@@ -1436,6 +1525,8 @@ export async function getOrCreatePlayer(token: string, log?: (msg: string) => Pr
 				}
 
 				// Not 24/7 - Clear status and reset configs
+				playerSaves.delete(p.guildId);
+				playerSaveAt.delete(p.guildId);
 				if (voiceChannelId) setVoiceStatus(voiceChannelId, token, "").catch(() => {});
 				voiceStatusStore.delete(`${token}:${p.guildId}`);
 
@@ -1443,6 +1534,118 @@ export async function getOrCreatePlayer(token: string, log?: (msg: string) => Pr
 				radioStreamUrls.delete(p.guildId);
 				console.log(`Lavalink player destroyed for guild ${p.guildId}`);
 				scheduleAutoDestroy(token);
+			});
+
+			// ─ Session Resuming ─────────────────
+			// Track the sessionId into node options so reconnects send the Session-Id header
+			// (the library's own reconnect passes no sessionId), and enable node-side resuming.
+			manager.nodeManager.on("raw", (node: any, payload: any) => {
+				if (payload?.op !== "ready" || !payload.sessionId) return;
+				// "raw" fires before the library assigns sessionId from the ready op — set both ids first,
+				// otherwise updateSession PATCHes /sessions/undefined and resuming never gets enabled.
+				try {
+					node.sessionId = payload.sessionId;
+					node.options.sessionId = payload.sessionId;
+				} catch {}
+				Promise.resolve(node.updateSession?.(true, 360)).catch((err: any) => {
+					warnMusicThrottled(`update-session:${node.id}`, `[Lavalink] Failed to enable session resuming on "${node.id}": ${musicErrorMessage(err)}`);
+				});
+			});
+
+			const pendingNodeMoves = new Map<string, ReturnType<typeof setTimeout>>();
+			manager.nodeManager.on("resumed", async (node: any, _payload: any, fetchedPlayers: any) => {
+				if (!Array.isArray(fetchedPlayers) || !fetchedPlayers.length) return;
+				for (const data of fetchedPlayers) {
+					try {
+						const guildId = data?.guildId;
+						if (!guildId) continue;
+						const pending = pendingNodeMoves.get(guildId);
+						if (pending) {
+							clearTimeout(pending);
+							pendingNodeMoves.delete(guildId);
+						}
+						const connected = !!data?.state?.connected;
+						const existing: any = manager.players.get(guildId);
+						if (existing) {
+							existing.paused = !!data.paused;
+							existing.playing = connected && !data.paused && !!data.track;
+							if (typeof data?.state?.position === "number") {
+								existing.lastPosition = data.state.position;
+								existing.lastPositionChange = Date.now();
+							}
+							if (data?.state?.ping) {
+								try {
+									existing.ping.lavalink = data.state.ping;
+								} catch {}
+							}
+							if (data?.filters && typeof data.filters === "object" && Object.keys(data.filters).length) {
+								try {
+									existing.filterManager.data = data.filters;
+								} catch {}
+							}
+							if (data?.voice) {
+								try {
+									existing.voice = data.voice;
+								} catch {}
+							}
+							markResumed(manager, guildId);
+							console.log(`[Lavalink] Session resumed for guild ${guildId} on node "${node.id}" (existing player synced)`);
+							continue;
+						}
+						const saved: any = playerSaves.get(guildId);
+						const voiceChannelId = saved?.voiceChannelId ?? client.guilds.cache.get(guildId)?.voiceStates.cache.get(client.user!.id)?.channelId ?? null;
+						if (!voiceChannelId) {
+							console.warn(`[Lavalink] Resumed player for guild ${guildId} has no saved voice channel — skipping rebuild`);
+							continue;
+						}
+						if (!connected) {
+							playerSaves.delete(guildId);
+							continue;
+						}
+						const player: any = await manager.createPlayer({
+							guildId,
+							voiceChannelId,
+							selfDeaf: saved?.options?.selfDeaf ?? true,
+							selfMute: saved?.options?.selfMute ?? false,
+							volume: typeof data.volume === "number" ? data.volume : saved?.volume,
+							node: node.id,
+							applyVolumeAsFilter: saved?.options?.applyVolumeAsFilter,
+							instaUpdateFiltersFix: saved?.options?.instaUpdateFiltersFix,
+							vcRegion: saved?.options?.vcRegion,
+						});
+						if (saved?.custom?.autoplay) player.set("autoplay", true);
+						if (saved?.custom?.isRadio) player.set("__isRadio", true);
+						await player.connect();
+						const filters = data?.filters && typeof data.filters === "object" && Object.keys(data.filters).length ? data.filters : saved?.filters;
+						if (filters) {
+							try {
+								player.filterManager.data = filters;
+							} catch {}
+						}
+						await player.queue.utils.sync(true, false).catch(() => {});
+						if (data?.track?.encoded) {
+							try {
+								player.queue.current = manager.utils.buildTrack(data.track, player.queue.current?.requester || client.user);
+							} catch {}
+						}
+						if (typeof data?.state?.position === "number") {
+							player.lastPosition = data.state.position;
+							player.lastPositionChange = Date.now();
+						}
+						if (data?.state?.ping) {
+							try {
+								player.ping.lavalink = data.state.ping;
+							} catch {}
+						}
+						player.paused = !!data.paused;
+						player.playing = connected && !data.paused && !!data.track;
+						markResumed(manager, guildId);
+						console.log(`[Lavalink] Session resumed for guild ${guildId} on node "${node.id}" (player rebuilt)`);
+						savePlayerState(player, true);
+					} catch (err) {
+						console.error(`[Lavalink] Failed to handle resumed player on node "${node?.id}":`, (err as any)?.message || err);
+					}
+				}
 			});
 
 			// Log a node error only after every configured node has failed.
@@ -1514,33 +1717,41 @@ export async function getOrCreatePlayer(token: string, log?: (msg: string) => Pr
 				if (!players.has(token)) return;
 				droppedNodeIds.add(node.id);
 
-				// Auto-switch: move any players stranded on this disconnected node to another connected node
+				// Auto-switch: move any players stranded on this disconnected node to another connected node.
+				// Grace period first: the node may reconnect + resume its session (retryDelay is 5s).
 				const connectedNodes = [...manager.nodeManager.nodes.values()].filter((n) => isNodeReady(n) && n.id !== node.id);
 				if (connectedNodes.length > 0) {
 					for (const player of manager.players.values()) {
-						if (player.node && player.node.id === node.id) {
-							(async () => {
-								try {
-									const fallbackNode = findPlayerCapableNode(manager, node.id, player.queue.current);
-									if (!fallbackNode) return;
-									// Skip changeNode for dead contexts/nodes or missing voice data (throws); event can race destroy.
-									if (!players.has(token)) return;
-									if (manager.players.get(player.guildId) !== player) return;
-									if (!isNodeReady(fallbackNode)) return;
-									const voice = (player as any).voice;
-									if (!voice?.endpoint || !voice?.sessionId || !voice?.token) return;
-									warnMusicThrottled(`node-switch:${player.guildId}`, `Switched guild ${player.guildId} from "${node.id}" to "${fallbackNode.id}"`, 10_000);
-									await player.changeNode(fallbackNode, false);
-									await new Promise((resolve) => setTimeout(resolve, 1000));
-									if (!players.has(token)) return;
-									if (manager.players.get(player.guildId) !== player) return;
-									if (player.queue.current && !player.playing && !player.paused) {
-										autoResumePlayer(player, `node switch to ${fallbackNode.id}`);
+						if (player.node && player.node.id === node.id && !pendingNodeMoves.has(player.guildId)) {
+							const moveTimer = setTimeout(() => {
+								pendingNodeMoves.delete(player.guildId);
+								(async () => {
+									try {
+										if (isNodeReady(node)) return; // reconnected/resumed on the same node
+										if (player.node?.id !== node.id) return;
+										const fallbackNode = findPlayerCapableNode(manager, node.id, player.queue.current);
+										if (!fallbackNode) return;
+										// Skip changeNode for dead contexts/nodes or missing voice data (throws); event can race destroy.
+										if (!players.has(token)) return;
+										if (manager.players.get(player.guildId) !== player) return;
+										if (!isNodeReady(fallbackNode)) return;
+										const voice = (player as any).voice;
+										if (!voice?.endpoint || !voice?.sessionId || !voice?.token) return;
+										warnMusicThrottled(`node-switch:${player.guildId}`, `Switched guild ${player.guildId} from "${node.id}" to "${fallbackNode.id}"`, 10_000);
+										await player.changeNode(fallbackNode, false);
+										await new Promise((resolve) => setTimeout(resolve, 1000));
+										if (!players.has(token)) return;
+										if (manager.players.get(player.guildId) !== player) return;
+										if (player.queue.current && !player.playing && !player.paused) {
+											autoResumePlayer(player, `node switch to ${fallbackNode.id}`);
+										}
+									} catch (err) {
+										console.error(`Failed to change node for guild ${player.guildId}:`, (err as any)?.message || err);
 									}
-								} catch (err) {
-									console.error(`Failed to change node for guild ${player.guildId}:`, (err as any)?.message || err);
-								}
-							})();
+								})();
+							}, 8000);
+							moveTimer.unref?.();
+							pendingNodeMoves.set(player.guildId, moveTimer);
 						}
 					}
 				}

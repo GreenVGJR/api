@@ -6305,33 +6305,6 @@ export const GettyImage = async function GettyImage(que: string) {
 		return null;
 	}
 };
-export const Shutterstock = async function Shutterstock(que: string) {
-	if (!que) return null;
-
-	const slug = que.trim().toLowerCase().replace(/\s+/g, "-");
-	const url = `https://www.shutterstock.com/search/${encodeURIComponent(slug)}`;
-
-	try {
-		const page = await fetchWithDatadome(url, DATADOME_UA);
-		if (!page) return null;
-		if (page.status !== 200) {
-			return { error: "Unresolved challenge. Your IP may be temp-blocked" };
-		}
-
-		const match = page.text.match(/<script id="__NEXT_DATA__" type="application\/json">([\s\S]*?)<\/script>/);
-		if (!match) return { data: null };
-
-		const json: any = JSON.parse(match[1]);
-		const assets = json?.props?.pageProps?.assets;
-		if (!Array.isArray(assets) || assets.length === 0) return { data: null };
-
-		return {
-			data: assets,
-		};
-	} catch {
-		return null;
-	}
-};
 export const Unsplash = async function Unsplash(que: string, orientation?: string) {
 	if (!que) return null;
 
@@ -6571,12 +6544,13 @@ export const Twitch = async function Twitch(que: string) {
 				},
 			},
 		];
+		// Alternate app client-id (kd1unb…) — its SearchResultsPage is not integrity-gated, unlike the web client.
 		const per = await fetch(`https://gql.twitch.tv/gql`, {
 			method: "POST",
 			body: JSON.stringify(bodyhttp),
 			headers: {
 				...commonHeaders,
-				"Client-Id": "kimne78kx3ncx6brgo4mv6wki5h1ko",
+				"Client-Id": "kd1unb4b3q4t58fwlpcbzcbnm76a8fp",
 				"Content-Type": "application/json",
 			},
 		});

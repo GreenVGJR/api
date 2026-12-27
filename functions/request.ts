@@ -1675,7 +1675,7 @@ export const YTVideo = async function YTVideo(que: string, deepSearch: boolean =
 						},
 						timeChapters:
 							a?.expandableMetadata?.expandableMetadataRenderer?.expandedContent?.horizontalCardListRenderer?.cards?.map((k: any) => ({
-								text: k?.macroMarkersListItemRenderer?.title?.runs?.[0]?.text,
+								text: k?.macroMarkersListItemRenderer?.untranslatedTitle?.runs?.[0]?.text || k?.macroMarkersListItemRenderer?.title?.runs?.[0]?.text,
 								time: k?.macroMarkersListItemRenderer?.timeDescription?.runs?.[0]?.text,
 								thumbnail: k?.macroMarkersListItemRenderer?.thumbnail?.thumbnails?.[0]?.url,
 								isHighlighted: k?.macroMarkersListItemRenderer?.isHighlighted,
@@ -5218,7 +5218,7 @@ export const infoYoutubeChannel = async function infoYoutubeChannel(url: string,
 			};
 
 			finalResults.forEach((r: any) => {
-				const title = typeof r.title === "string" ? r.title.toLowerCase() : r.title?.runs?.[0]?.text?.toLowerCase() || "";
+				const title = typeof r.title === "string" ? r.title.toLowerCase() : (r.title?.untranslatedTitle?.runs?.[0]?.text || r.title?.runs?.[0]?.text)?.toLowerCase() || "";
 				if (title && title !== "search") {
 					const flattened = flatten(r.content);
 					if (title === "posts") {
@@ -8331,7 +8331,7 @@ export const YTChannel = async function YTChannel(que: string) {
 					handle: handle || null,
 					avatar: absHttps(ava) || null,
 					banner: a.tvBanner?.thumbnails?.[0]?.url?.replace(/=w\d+.*/, "=s0") || null,
-					name: a.title?.simpleText || a.title?.runs?.[0]?.text,
+					name: a.title?.simpleText || a.title?.untranslatedTitle?.runs?.[0]?.text || a.title?.runs?.[0]?.text,
 					subscriberCount: parseAbbreviatedNumber(subs),
 					videoCount: parseAbbreviatedNumber(videos),
 					verified: !!a.ownerBadges?.find((b: any) => b.metadataBadgeRenderer?.style === "BADGE_STYLE_TYPE_VERIFIED" || b.metadataBadgeRenderer?.style === "BADGE_STYLE_TYPE_VERIFIED_ARTIST"),

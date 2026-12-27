@@ -849,7 +849,8 @@ app.on(["GET"], CHALLENGE_ROUTES, async (c: Context) => {
 		const stateJs = `window.API_BASE_URL = "${apiBaseUrl}";\nwindow.TURNSTILE_SITE_KEY = ${JSON.stringify(tsKeys.siteKey)}`;
 		const finalJs = mainJs.replace("{{SSR_STATE}}", stateJs);
 
-		const rendered = playgroundTemplateBase.replace("{{INLINE_CSS}}", inlineCss).replace("{{INLINE_CF}}", cfJs).replace("{{INLINE_JS}}", finalJs);
+		// Collapse to a single line: newlines only exist inside static template literals/CSS, never JS statements.
+		const rendered = playgroundTemplateBase.replace("{{INLINE_CSS}}", inlineCss).replace("{{INLINE_CF}}", cfJs).replace("{{INLINE_JS}}", finalJs).replace(/\r?\n/g, " ");
 
 		return stream(c, async (s) => {
 			await s.write("");

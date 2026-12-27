@@ -1658,7 +1658,7 @@ export const YTVideo = async function YTVideo(que: string, deepSearch: boolean =
 						thumbnail: "https://i.ytimg.com/vi/" + a.videoId + "/maxresdefault.jpg",
 						movingThumbnail: a.richThumbnail?.movingThumbnailRenderer?.movingThumbnailDetails?.thumbnails?.[0]?.url || null,
 						previewThumbnail: a?.expandableMetadata?.expandableMetadataRenderer?.expandedContent?.horizontalCardListRenderer?.cards?.[0]?.macroMarkersListItemRenderer?.thumbnail?.thumbnails?.[0]?.url || (SHORTS_URL_RE.test(a.navigationEndpoint?.commandMetadata?.webCommandMetadata?.url || "") ? "https://i.ytimg.com/vi/" + a.videoId + "/oardefault.jpg" : null),
-						title: a.title?.runs?.[0]?.text,
+						title: a.untranslatedTitle?.runs?.[0]?.text || a.title?.runs?.[0]?.text,
 						description: a.detailedMetadataSnippets?.[0]?.snippetText?.runs?.map((b: any) => b.text)?.join("") || "",
 						owners: {
 							name: a.ownerText?.runs?.[0]?.text,

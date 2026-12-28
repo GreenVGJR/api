@@ -14,6 +14,7 @@ import { encrypt as webGnarlyEncrypt } from "./tiktok_signature/web_gnarly.mjs";
 import { encrypt as webDynosaurEncrypt } from "./tiktok_signature/web_dynosaur.mjs";
 import { encodeVisitorData, decodeVisitorData } from "./youtubeProto.js";
 import { getChallenge, BotGuardClient } from "bgutils-js/botguard";
+import { parseLooseJSON } from "bgutils-js/utils";
 import { createColdStartToken, WebPoMinter } from "bgutils-js/webpo";
 import { decodeHTML } from "entities";
 import { load as rusteerioLoad } from "rusteerio";
@@ -61,6 +62,7 @@ let bgInitPromise: Promise<void> | null = null;
 let bgRefreshPromise: Promise<void> | null = null;
 let bgVisitorData: string | null = null;
 let bgIntegrityExp = 0;
+let bgHomepageChallengeCache: { program: string; globalName: string; interpreterJavascript: string; at: number } | null = null;
 
 const CAPTION_POT_TTL_FALLBACK = 30 * 60 * 1000;
 const captionPoTokenCache = new Map<string, { token: string; exp: number }>();
@@ -500,14 +502,47 @@ function setCachedCaptionPot(videoId: string, token: string) {
 		exp: bgIntegrityExp || Date.now() + CAPTION_POT_TTL_FALLBACK,
 	});
 }
+function quietJsdomVirtualConsole(VirtualConsoleCtor: any) {
+	const vc = new VirtualConsoleCtor();
+	vc.on("jsdomError", (e: any) => {
+		const msg = String(e?.detail?.message ?? e?.message ?? e ?? "");
+		if (/Not implemented:/.test(msg)) return;
+		console.error(e);
+	});
+	return vc;
+}
 async function ensureBotGuardDom() {
-	if (typeof (globalThis as any).window !== "undefined" && typeof (globalThis as any).document !== "undefined") return;
-	const { JSDOM } = await import("jsdom");
-	const dom = new JSDOM("", { url: "https://www.youtube.com/" });
+	if (typeof (globalThis as any).window !== "undefined" && typeof (globalThis as any).document !== "undefined") {
+		const g: any = globalThis as any;
+		if (!g.location && g.window?.location) g.location = g.window.location;
+		if (!g.origin && g.window?.origin) g.origin = g.window.origin;
+		if (/Bun/.test(String(g.navigator?.userAgent ?? "")) && g.window?.navigator) {
+			try {
+				Object.defineProperty(globalThis, "navigator", { value: g.window.navigator, configurable: true });
+			} catch {}
+		}
+		return;
+	}
+	const { JSDOM, VirtualConsole } = (await import("jsdom")) as any;
+	const dom = new JSDOM('<!DOCTYPE html><html lang="en"><head><title></title></head><body></body></html>', {
+		url: "https://www.youtube.com/",
+		referrer: "https://www.youtube.com/",
+		resources: { userAgent: commonHeaders["User-Agent"] } as any,
+		virtualConsole: quietJsdomVirtualConsole(VirtualConsole),
+	});
 	Object.assign(globalThis, {
 		window: dom.window,
 		document: dom.window.document,
+		location: dom.window.location,
+		origin: dom.window.origin,
 	});
+	try {
+		Object.defineProperty(globalThis, "navigator", { value: dom.window.navigator, configurable: true });
+	} catch {
+		if (!Reflect.has(globalThis, "navigator")) {
+			Object.defineProperty(globalThis, "navigator", { value: dom.window.navigator });
+		}
+	}
 }
 function getFallbackPoToken() {
 	const id = Math.random().toString(36).substring(2, 13);
@@ -575,25 +610,71 @@ export async function initBotGuard() {
 	return bgInitPromise;
 }
 // Content-bound token: fresh challenge + full generate (no cached integrity).
-async function generateCbPotFall(videoId: string) {
+export async function generateCbPotFall(videoId: string | undefined, visitorOverride?: string) {
 	await ensureBotGuardDom();
-	const challenge = await getChallenge({
-		requestKey: YOUTUBE_PO_TOKEN_REQUEST_KEY,
-		fetchFunction: fetch as any,
-		useYouTubeAPI: true,
-	});
-	const interpreterJavascript = challenge?.interpreterJavascript?.privateDoNotAccessOrElseSafeScriptWrappedValue;
-	if (!challenge || !interpreterJavascript) throw new Error("Could not load BotGuard challenge");
+	void visitorOverride;
+	let program: string | undefined;
+	let globalName: string | undefined;
+	let interpreterJavascript: string | undefined;
+	const cachedChallenge = bgHomepageChallengeCache && Date.now() - bgHomepageChallengeCache.at < 10 * 60 * 1000 ? bgHomepageChallengeCache : null;
+	if (cachedChallenge) {
+		program = cachedChallenge.program;
+		globalName = cachedChallenge.globalName;
+		interpreterJavascript = cachedChallenge.interpreterJavascript;
+	} else {
+		try {
+			const pageRes = await fetch("https://www.youtube.com", { headers: { ...commonHeaders } });
+			const html = await pageRes.text();
+			const ytcfgMatch = /ytcfg\.set\(({.+?})\);/s.exec(html);
+			if (ytcfgMatch) {
+				try {
+					const ytObj = { config_: JSON.parse(ytcfgMatch[1]) };
+					const g: any = globalThis as any;
+					g.yt = ytObj;
+					if (g.window) g.window.yt = ytObj;
+				} catch {}
+			}
+			const attMatch = /window\.ytAtN\(\s*({[\s\S]*?})\)/.exec(html);
+			if (attMatch) {
+				let bg: any;
+				try {
+					const parsed: any = parseLooseJSON(attMatch[1]);
+					const rObj = typeof parsed?.R === "string" ? JSON.parse(parsed.R) : parsed?.R;
+					bg = rObj?.bgChallenge ?? parsed?.R?.bgChallenge;
+				} catch {}
+				const interpUrl = bg?.interpreterUrl?.privateDoNotAccessOrElseTrustedResourceUrlWrappedValue;
+				if (bg?.program && bg?.globalName && interpUrl) {
+					program = bg.program;
+					globalName = bg.globalName;
+					const ir = await fetch(interpUrl.startsWith("//") ? `https:${interpUrl}` : interpUrl, { headers: { ...commonHeaders } });
+					interpreterJavascript = await ir.text();
+				}
+			}
+		} catch {}
+		if (program && globalName && interpreterJavascript && !cachedChallenge) {
+			bgHomepageChallengeCache = { program, globalName, interpreterJavascript, at: Date.now() };
+		}
+	}
+	if (!program || !globalName || !interpreterJavascript) {
+		const challenge = await getChallenge({
+			requestKey: YOUTUBE_PO_TOKEN_REQUEST_KEY,
+			fetchFunction: fetch as any,
+			useYouTubeAPI: true,
+		});
+		program = challenge?.program as string | undefined;
+		globalName = challenge?.globalName as string | undefined;
+		interpreterJavascript = challenge?.interpreterJavascript?.privateDoNotAccessOrElseSafeScriptWrappedValue;
+	}
+	if (!program || !globalName || !interpreterJavascript) throw new Error("Could not load BotGuard challenge");
 	new Function(interpreterJavascript)();
 	const botguard = await BotGuardClient.create({
-		program: challenge.program as string,
-		globalName: challenge.globalName as string,
+		program: program as string,
+		globalName: globalName as string,
 		globalObject: globalThis,
 	});
 	const webPoSignalOutput: any[] = [];
 	const botguardResponse = await botguard.snapshot({
 		webPoSignalOutput,
-		contentBinding: bgVisitorData || poTokenCache?.visitor_data ? { c: bgVisitorData || poTokenCache?.visitor_data! } : undefined,
 	});
 	const integrityTokenResponse = await fetch("https://jnn-pa.googleapis.com/$rpc/google.internal.waa.v1.Waa/GenerateIT", {
 		method: "POST",
@@ -611,7 +692,7 @@ async function generateCbPotFall(videoId: string) {
 	bgIntegrityExp = estimatedTtlSecs ? Date.now() + estimatedTtlSecs * 1000 : Date.now() + CAPTION_POT_TTL_FALLBACK;
 	if (!integrityToken) throw new Error("BotGuard integrity token unavailable");
 	const minter = await WebPoMinter.create({ integrityToken }, webPoSignalOutput as any);
-	const token = await minter.mintAsWebsafeString(videoId);
+	const token = await minter.mintAsWebsafeString(videoId as string);
 	if (!token) throw new Error("poToken generation produced no token");
 	return token;
 }
@@ -629,6 +710,9 @@ export async function generateYoutubePoToken() {
 		po_token: await generateCbPotFall(visitorData),
 		visitor_data: visitorData,
 	};
+}
+export async function generatePoTokenForVisitor(visitorData: string): Promise<string> {
+	return generateCbPotFall(visitorData, visitorData);
 }
 async function getYoutubeCaptionPoToken(videoId: string) {
 	const cached = getCachedCaptionPot(videoId);
@@ -674,7 +758,7 @@ export async function warmPoToken() {
 }
 function withYoutubePoToken(baseUrl: any, poToken: string) {
 	if (!baseUrl) return null;
-	const clientVersion = keyYoutubeVisitor?.client_version || "2.20261230";
+	const clientVersion = keyYoutubeVisitor?.client_version || "2.20271230";
 	const platformType = keyYoutubeVisitor?.platform_type || "X11";
 	try {
 		const url = new URL(String(baseUrl));
@@ -947,7 +1031,7 @@ const fetchYoutubeMixInitialData = async (videoId: string, playlistId: string): 
 					context: {
 						client: {
 							clientName: "WEB",
-							clientVersion: keyYoutubeVisitor?.client_version || "2.20261230",
+							clientVersion: keyYoutubeVisitor?.client_version || "2.20271230",
 							hl: "en",
 							gl: "US",
 							...(poToken?.visitor_data ? { visitorData: poToken.visitor_data } : {}),
@@ -1540,7 +1624,7 @@ export const YTVideo = async function YTVideo(que: string, deepSearch: boolean =
 						context: {
 							client: {
 								clientName: "WEB",
-								clientVersion: "2.20261230",
+								clientVersion: "2.20271230",
 								hl: "en",
 								gl: "US",
 								...(poTokenCache?.visitor_data ? { visitorData: poTokenCache.visitor_data } : {}),
@@ -1775,7 +1859,7 @@ export const YTMusic = async function YTMusic(que: string, deepSearch: boolean =
 					context: {
 						client: {
 							clientName: "WEB_REMIX",
-							clientVersion: "1.20261230",
+							clientVersion: "1.20271230",
 							hl: "en",
 							gl: "US",
 							...(poTokenCache?.visitor_data ? { visitorData: poTokenCache.visitor_data } : {}),
@@ -2013,7 +2097,7 @@ export const YTPlaylist = async function YTPlaylist(que: string) {
 					context: {
 						client: {
 							clientName: "WEB",
-							clientVersion: "2.20261230",
+							clientVersion: "2.20271230",
 							hl: "en",
 							gl: "US",
 							...(poTokenCache?.visitor_data ? { visitorData: poTokenCache.visitor_data } : {}),
@@ -2408,7 +2492,7 @@ export const YTLyrics = async function YTLyrics(url: string, container?: any) {
 					context: {
 						client: {
 							clientName: "WEB_REMIX",
-							clientVersion: "1.20261230",
+							clientVersion: "1.20271230",
 							...(poTokenCache?.visitor_data ? { visitorData: poTokenCache.visitor_data } : {}),
 							hl: "en",
 							gl: "US",
@@ -2444,7 +2528,7 @@ export const YTLyrics = async function YTLyrics(url: string, container?: any) {
 							context: {
 								client: {
 									clientName: "WEB_REMIX",
-									clientVersion: "1.20261230",
+									clientVersion: "1.20271230",
 									...(poTokenCache?.visitor_data ? { visitorData: poTokenCache.visitor_data } : {}),
 									hl: "en",
 									gl: "US",
@@ -2470,7 +2554,7 @@ export const YTLyrics = async function YTLyrics(url: string, container?: any) {
 							context: {
 								client: {
 									clientName: "ANDROID_MUSIC",
-									clientVersion: "9.25.50",
+									clientVersion: "9.51.51",
 									...(poTokenCache?.visitor_data ? { visitorData: poTokenCache.visitor_data } : {}),
 									hl: "en",
 									gl: "US",
@@ -4372,7 +4456,7 @@ function parseHlsAttributes(line: string) {
 	}
 	return attrs;
 }
-const extractYoutubePageJson = (html: string, variable: string) => {
+export const extractYoutubePageJson = (html: string, variable: string) => {
 	if (typeof html !== "string" || !html) return null;
 	const match = new RegExp(`(?:var\\s+)?${variable}\\s*=\\s*`).exec(html);
 	if (!match) return null;
@@ -5029,7 +5113,7 @@ export const infoYoutubeChannel = async function infoYoutubeChannel(url: string,
 							context: {
 								client: {
 									clientName: "WEB",
-									clientVersion: "2.20260204.01.00",
+									clientVersion: "2.20261230",
 									hl: "en",
 									gl: "US",
 									visitorData: visitorData,
@@ -5128,7 +5212,7 @@ export const infoYoutubeChannel = async function infoYoutubeChannel(url: string,
 									context: {
 										client: {
 											clientName: "WEB",
-											clientVersion: "2.20260204.01.00",
+											clientVersion: "2.20261230",
 											hl: "en",
 											gl: "US",
 											visitorData: visitorData,
@@ -8280,7 +8364,7 @@ export const YTChannel = async function YTChannel(que: string) {
 					context: {
 						client: {
 							clientName: "MWEB",
-							clientVersion: "2.20261230",
+							clientVersion: "2.20271230",
 							hl: "en",
 							gl: "US",
 							...(poTokenCache?.visitor_data ? { visitorData: poTokenCache.visitor_data } : {}),
@@ -17906,8 +17990,9 @@ export const EmojiLookup = async function EmojiLookup(query: string, limit: numb
 					alt: entry.label,
 					emoji: entry.emoji,
 					codepoint,
-					emojiUrl: `https://raw.githubusercontent.com/googlefonts/noto-emoji/main/png/512/emoji_u${cpNoto}.png`,
+					emojiUrl: `https://raw.githubusercontent.com/googlefonts/noto-emoji/main/2D/png/512/emoji_u${cpNoto}.png`,
 					emojiUrl2: `https://raw.githubusercontent.com/jdecked/twemoji/refs/heads/main/assets/72x72/${codepoint}.png`,
+					emojiUrl3: `https://raw.githubusercontent.com/googlefonts/noto-emoji/main/3D/png/512/emoji_u${cpNoto}.png`,
 					gBoardOrder: entry.order,
 					keywords: [entry.label.toLowerCase().replace(/ /g, "_"), ...(entry.tags ?? [])],
 					category: (emojibaseGroups.groups as any)[entry.group]?.toLowerCase() || "",
@@ -17983,8 +18068,9 @@ export const EmojiLookup = async function EmojiLookup(query: string, limit: numb
 			alt: entry.alt,
 			emoji: entry.emoji,
 			codepoint: entry.codepoint,
-			emojiUrl: `https://raw.githubusercontent.com/googlefonts/noto-emoji/main/png/512/emoji_u${entry.codepoint.toLowerCase().replace(/-fe0f$/, "")}.png`,
+			emojiUrl: `https://raw.githubusercontent.com/googlefonts/noto-emoji/main/2D/png/512/emoji_u${entry.codepoint.toLowerCase().replace(/-fe0f$/, "")}.png`,
 			emojiUrl2: `https://raw.githubusercontent.com/jdecked/twemoji/refs/heads/main/assets/72x72/${entry.codepoint.toLowerCase().replace(/-fe0f$/, "")}.png`,
+			emojiUrl3: `https://raw.githubusercontent.com/googlefonts/noto-emoji/main/3D/png/512/emoji_u${entry.codepoint.toLowerCase().replace(/-fe0f$/, "")}.png`,
 			gBoardOrder: entry.gBoardOrder,
 			keywords: entry.keywords,
 			category: entry.category,
@@ -21327,7 +21413,7 @@ async function duckSessionCookie(): Promise<string> {
 	return duckCookie;
 }
 async function duckChallenge(): Promise<string> {
-	const { JSDOM } = await import("jsdom");
+	const { JSDOM, VirtualConsole } = (await import("jsdom")) as any;
 	let encoded: string;
 	if (duckNext) {
 		encoded = duckNext;
@@ -21359,6 +21445,7 @@ async function duckChallenge(): Promise<string> {
 		url: DUCK_ORIGIN + "/",
 		runScripts: "dangerously",
 		pretendToBeVisual: true,
+		virtualConsole: quietJsdomVirtualConsole(VirtualConsole),
 	});
 
 	try {

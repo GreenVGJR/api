@@ -525,7 +525,7 @@ function choosePaletteItem(i) {
   const it = paletteItems[i];
   if (!it) return;
   closePalette();
-  if (selectEndpoint(it.ep, it.category)) endpointPane.scrollTo({ top: 0 });
+  if (selectEndpoint(it.ep, it.category)) scrollEndpointsTop();
 }
 
 function isEditableTarget(t) {
@@ -640,6 +640,9 @@ const statusText = { textContent: "", className: "" };
 const workspaceGrid = document.getElementById("workspaceGrid");
 const endpointPane = document.getElementById("endpointPane");
 const endpointsList = document.getElementById("endpointsList");
+const scrollEndpointsTop = (behavior = "auto") => {
+	(window.innerWidth < 768 ? endpointsList : endpointPane).scrollTo({ top: 0, behavior });
+};
 const tabBtns = document.querySelectorAll(".tab-btn");
 const categoryTabs = document.querySelectorAll(".category-tabs");
 const urlBar = document.getElementById("urlBar");
@@ -2682,10 +2685,7 @@ tabBtns.forEach((btn) => {
           renderEndpoints(true);
           renderParams();
         }
-        endpointPane.scrollTo({
-          top: 0,
-          behavior: window.innerWidth >= 768 ? "smooth" : "auto",
-        });
+        scrollEndpointsTop(window.innerWidth >= 768 ? "smooth" : "auto");
 
         if (window.innerWidth >= 768) scheduleRestoreResponseArea();
       },

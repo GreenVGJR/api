@@ -5,7 +5,7 @@ import config from "../../config.json" with { type: "json" };
 import { zzqfUnseal, ipToNumber } from "../../functions/musicChallenges.js";
 import { consumeMusicVsSession, hasMusicVsSession, MUSIC_VS_CHANNEL, signMusicVsToken } from "../../functions/musicVsChallenge.js";
 import { buildInlineWasmClientScript, getMusicWasmLaunch, getMusicWasmMode, verifyMusicWasmProof, musicWasmStats } from "../../functions/musicWasmChallenge.js";
-import { VS_COOKIE, VS_COOKIE_MAX_AGE, signVsCookie } from "../../functions/vsChallenge.js";
+import { VS_COOKIE, VS_COOKIE_MAX_AGE, getVsTlsFingerprint, signVsCookie } from "../../functions/vsChallenge.js";
 
 const app = new Hono();
 
@@ -84,7 +84,7 @@ app.on(["GET", "POST"], "/verify/token", async (c) => {
 	}
 	try {
 		const token = await signMusicVsToken(reqUa, reqIp);
-		const xfCookie = await signVsCookie(reqUa);
+		const xfCookie = await signVsCookie(reqUa, getVsTlsFingerprint(c));
 		c.header("Set-Cookie", `${VS_COOKIE}=${xfCookie}; Path=/; SameSite=Lax; Max-Age=${VS_COOKIE_MAX_AGE}`);
 		return c.json({ token });
 	} catch (e: any) {

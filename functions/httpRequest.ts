@@ -10,7 +10,7 @@ import { commonHeaders } from "./types/headers.js";
 import { recordRequestLog } from "./telemetry.js";
 import { autoGenBuild, autoGenBuildPara, isLocalRequest, isWafChallengeActive } from "../app.js";
 import { maxLimitRequestsPerSec, buildId } from "../config.json";
-import { VS_COOKIE, VS_COOKIE_MAX_AGE, signVsCookie, verifyVsCookie } from "./vsChallenge.js";
+import { VS_COOKIE, VS_COOKIE_MAX_AGE, getVsTlsFingerprint, signVsCookie, verifyVsCookie } from "./vsChallenge.js";
 import { ipToNumber } from "./musicChallenges.js";
 import { buildInlineWasmClientScript, createWasmChallengeSession, getWasmChallengeLaunch, verifyWasmProof } from "./musicWasmChallenge.js";
 
@@ -446,7 +446,7 @@ export const applyVsChallenge = async (c: Context): Promise<Response | null> => 
 			});
 			if (ok) {
 				try {
-					const xfCookie = await signVsCookie(vsUa);
+					const xfCookie = await signVsCookie(vsUa, getVsTlsFingerprint(c));
 					c.header("Set-Cookie", `${VS_COOKIE}=${xfCookie}; Path=/; SameSite=Lax; Max-Age=${VS_COOKIE_MAX_AGE}`);
 				} catch {}
 				c.header("Set-Cookie", "xwp=; Path=/; Max-Age=0", { append: true });

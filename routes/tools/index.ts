@@ -44,6 +44,7 @@ import glmChat from "./glmChat.js";
 import md5 from "./md5.js";
 import mealRecipe from "./mealRecipe.js";
 import redditAsk from "./redditAsk.js";
+import screenshot from "./screenshot.js";
 import timeEvents from "./timeEvents.js";
 import timezone from "./timezone.js";
 import translateAmp from "./translateAmp.js";
@@ -51,4 +52,4 @@ import translateImage from "./translateImage.js";
 import tts from "./tts.js";
 import weblookup from "./weblookup.js";
 
-export default [chat, chatHistory, cloudTts, db, deepseekChat, discordCreateRole, discordInfoApp, discordInfoAutomod, discordInfoChannel, discordInfoClient, discordInfoInvite, discordInfoMember, discordInfoMessage, discordInfoMessages, discordInfoRole, discordInfoServer, discordInfoSticker, discordListChannel, discordListInvite, discordListMember, discordListMemberRole, discordListMemberTags, discordListRole, discordListWebhooks, discordModifyAllChannels, discordModifyAllRoles, discordModifyChannel, discordModifyMember, discordModifyRole, discordModifyServer, discordStream, discordTiktokFeed, discordTts, discordVoice, discordWebhook, dnslookup, duckChat, duckImage, emoji, emojiKitchen, flux, glmChat, md5, mealRecipe, redditAsk, timeEvents, timezone, translateAmp, translateImage, tts, weblookup] as any[];
+export default [chat, chatHistory, cloudTts, db, deepseekChat, discordCreateRole, discordInfoApp, discordInfoAutomod, discordInfoChannel, discordInfoClient, discordInfoInvite, discordInfoMember, discordInfoMessage, discordInfoMessages, discordInfoRole, discordInfoServer, discordInfoSticker, discordListChannel, discordListInvite, discordListMember, discordListMemberRole, discordListMemberTags, discordListRole, discordListWebhooks, discordModifyAllChannels, discordModifyAllRoles, discordModifyChannel, discordModifyMember, discordModifyRole, discordModifyServer, discordStream, discordTiktokFeed, discordTts, discordVoice, discordWebhook, dnslookup, duckChat, duckImage, emoji, emojiKitchen, flux, glmChat, md5, mealRecipe, redditAsk, screenshot, timeEvents, timezone, translateAmp, translateImage, tts, weblookup] as any[];

@@ -15,7 +15,7 @@ import { getProxyImage, getIpHash } from "./functions/imageProxy.js";
 import { blobDispatch } from "./functions/httpRequest.js";
 import { commonHeaders } from "./functions/types/headers.js";
 import { BACK_CHALLENGE_COOKIE, getBackChallengeValue, cookieChallengeIsValid } from "./functions/backChallenge.js";
-import { VS_COOKIE, VS_COOKIE_MAX_AGE, signVsCookie } from "./functions/vsChallenge.js";
+import { VS_COOKIE, VS_COOKIE_MAX_AGE, getVsTlsFingerprint, signVsCookie } from "./functions/vsChallenge.js";
 import { ipToNumber } from "./functions/musicChallenges.js";
 
 const originalHonoQuery = HonoRequest.prototype.query as (...args: any[]) => any;
@@ -146,6 +146,20 @@ const API_ROUTES = {
 		["/lyrics/deezer?q=", "string"],
 	],
 	tools: {
+		misc: [
+			["/tools/screenshot?url=&width=&height=&scale=&dark=&fullPage=&format=&quality=&selector=&waitUntil=&waitSelector=", "url", "number", "number", "number", "boolean", "boolean", "enum:png,jpeg", "number", "string", "enum:settled,settled-virtual,load,domcontentloaded,networkidle,networkidle0,networkidle2", "string"],
+			["/tools/weblookup?url=", "string"],
+			["/tools/translate?q=&from=&to=", "string", "string", "string"],
+			["/tools/emoji?q=&limit=", "string", "number"],
+			["/tools/emoji/kitchen?q1=&q2=&imageOnly=", "string", "string", "boolean"],
+			["/tools/tts?q=&lang=", "string", "string"],
+			["/tools/cloud-tts?q=&lang=", "string", "string"],
+			["/tools/timezone?q=", "string"],
+			["/tools/md5?q=", "string"],
+			["/tools/mealRecipe?q=", "string"],
+			["/tools/holidays?q=&year=", "string", "number"],
+		],
+		network: [["/tools/dnslookup?url=", "string"]],
 		ai: {
 			chat: [
 				["/tools/chat/history?conversation=&delete=", "string", "enum:true,false"],
@@ -175,19 +189,7 @@ const API_ROUTES = {
 				["/tools/translateImage/img?url=&from=&to=", "string", "string", "string"],
 			],
 		},
-		misc: [
-			["/tools/translate?q=&from=&to=", "string", "string", "string"],
-			["/tools/timezone?q=", "string"],
-			["/tools/emoji?q=&limit=", "string", "number"],
-			["/tools/emoji/kitchen?q1=&q2=&imageOnly=", "string", "string", "boolean"],
-			["/tools/md5?q=", "string"],
-			["/tools/weblookup?url=", "string"],
-			["/tools/mealRecipe?q=", "string"],
-			["/tools/holidays?q=&year=", "string", "number"],
-			["/tools/tts?q=&lang=", "string", "string"],
-			["/tools/cloud-tts?q=&lang=", "string", "string"],
-		],
-		network: [["/tools/dnslookup?url=", "string"]],
+
 		db: [
 			["/tools/db/get?q=&hash=", "string", "string"],
 			["/tools/db/getAll?q=&hash=", "string", "string"],
@@ -898,7 +900,7 @@ app.get("/", async (c: Context) => {
 			const payload: any = await verify(c.req.query("vs") ?? "", getBackChallengeJwtKey(), "HS256");
 			const ua = c.req.header("user-agent") ?? "";
 			if (payload?.sub !== "vs-challenge" || payload?.ua !== ua) return c.body(null, 403);
-			const cookie = await signVsCookie(ua);
+			const cookie = await signVsCookie(ua, getVsTlsFingerprint(c));
 			c.header("Set-Cookie", `${VS_COOKIE}=${cookie}; Path=/; SameSite=Lax; Max-Age=${VS_COOKIE_MAX_AGE}`);
 			c.header("Cache-Control", "no-store, no-transform");
 			return c.json({ ok: true });

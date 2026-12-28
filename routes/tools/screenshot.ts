@@ -2,6 +2,7 @@ import { Hono } from "hono";
 const app = new Hono();
 
 import { bloodScreenshot } from "../../functions/bloodBrowser.js";
+import { applyVsChallenge } from "../../functions/httpRequest.js";
 import { proxyRedirect } from "../../functions/imageProxy.js";
 
 app.get("/screenshot", async (c) => {
@@ -19,6 +20,9 @@ app.get("/screenshot", async (c) => {
 	} catch {
 		return c.json({ error: "Invalid url" }, 202);
 	}
+
+	const vsRes = await applyVsChallenge(c);
+	if (vsRes) return vsRes;
 
 	const width = parseInt(c.req.query("width") || "", 10);
 	const height = parseInt(c.req.query("height") || "", 10);

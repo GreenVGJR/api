@@ -463,7 +463,7 @@ export const applyVsChallenge = async (c: Context): Promise<Response | null> => 
 	const vsPartialSet = !vsFullSet && (vsSite !== undefined || vsMode !== undefined || vsDest !== undefined);
 
 	if (vsMode === "navigate") {
-		c.header("Cache-Control", "no-store");
+		c.header("Cache-Control", "no-store, no-transform");
 		const epId = crypto.randomBytes(12).toString("base64url");
 		const epSid = crypto.randomBytes(18).toString("base64url");
 		const epIp = String(ipToNumber(c.req.header("cf-connecting-ip") || c.req.header("x-real-ip") || "127.0.0.1"));
@@ -488,7 +488,7 @@ export const applyVsChallenge = async (c: Context): Promise<Response | null> => 
 		return c.html(page, 403);
 	}
 	if (vsPartialSet) {
-		c.header("Cache-Control", "no-store");
+		c.header("Cache-Control", "no-store, no-transform");
 		return c.text("", 412);
 	}
 	return null;

@@ -12,7 +12,7 @@ import config from "./config.json" with { type: "json" };
 import os from "os";
 import { getLastRequestedLogs } from "./functions/telemetry.js";
 import { getProxyImage, getIpHash } from "./functions/imageProxy.js";
-import { blobDispatch } from "./functions/httpRequest.js";
+import { applyVsChallenge, blobDispatch } from "./functions/httpRequest.js";
 import { commonHeaders } from "./functions/types/headers.js";
 import { BACK_CHALLENGE_COOKIE, getBackChallengeValue, cookieChallengeIsValid } from "./functions/backChallenge.js";
 import { VS_COOKIE, VS_COOKIE_MAX_AGE, getVsTlsFingerprint, signVsCookie } from "./functions/vsChallenge.js";
@@ -355,7 +355,7 @@ const API_ROUTES = {
 	],
 };
 
-const { buildId: buildIdConfig, restrictLocal, playgroundChallenge, endpointChallenge, targetDomain, turnstile: turnstileConfig, maintenance: maintenanceConfig } = config;
+const { buildId: buildIdConfig, restrictLocal, endpointChallenge, targetDomain, turnstile: turnstileConfig, maintenance: maintenanceConfig } = config;
 
 const turnstileLocalKeys = {
 	siteKey: turnstileConfig.localSiteKeyForTest,
@@ -444,6 +444,7 @@ const honoPackageJson = (() => {
 })();
 const robots = readText("public/robots.txt");
 const favicon = fs.readFileSync(path.join(__dirname, "public/favicon.ico"));
+const wfWebp = fs.readFileSync(path.join(__dirname, "public/wf.webp"));
 const playgroundTemplateSource = readText("html/playground.html");
 const mainJs = readText("html/main.min.js");
 const eagleWasmB64 = (() => {
@@ -456,7 +457,6 @@ const eagleWasmB64 = (() => {
 const eagleSignBootstrap = `window.__eagleSign=(()=>{let inst=null;return async function(key,msg){try{if(!inst){const bin=atob("${eagleWasmB64}");const bytes=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);inst=(await WebAssembly.instantiate(bytes,{})).instance;}const enc=new TextEncoder();const kb=enc.encode(key);const mb=enc.encode(msg);const exp=inst.exports;const kp=exp.alloc(kb.length);new Uint8Array(exp.memory.buffer,kp,kb.length).set(kb);const mp2=exp.alloc(mb.length);new Uint8Array(exp.memory.buffer,mp2,mb.length).set(mb);const op=exp.alloc(64);const w=exp.hsig(kp,kb.length,mp2,mb.length,op,64);if(w!==64)return null;return new TextDecoder().decode(new Uint8Array(exp.memory.buffer,op,64).slice());}catch(e){return null;}}})();`;
 const cfJs = eagleSignBootstrap + "\n" + readText("html/cf.js");
 const backChallengeTemplateSource = readText("html/backChallenge.html");
-const challengeTemplateSource = readText("html/challenge.html");
 const tailwindCss = readText("html/tailwind.generated.css");
 const rawCss = readText("html/main.css");
 const amcTemplateSource = readText("amc/index.html");
@@ -491,7 +491,6 @@ const playgroundTemplateBase = playgroundTemplateSource
 
 const BUILD_ID = buildIdConfig === true ? crypto.randomBytes(7).toString("base64url") : typeof buildIdConfig === "string" ? buildIdConfig : null;
 const backChallengeHtml = backChallengeTemplateSource.trim();
-const challengeHtml = challengeTemplateSource.trim();
 
 function getBackChallengeJwtKey(): string {
 	const key = process.env.MD_KEY;
@@ -778,6 +777,12 @@ app.get("/robots.txt", (c: Context) => {
 	return c.text(robots, 200);
 });
 
+app.get("/wf.webp", (c: Context) => {
+	c.header("Cache-Control", "public, max-age=86400, stale-while-revalidate=3600");
+	c.header("Content-Type", "image/webp");
+	return c.body(wfWebp);
+});
+
 function escapeMaintenanceHtml(s: string): string {
 	return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
@@ -828,46 +833,31 @@ app.get("/logs", async (c: Context) => {
 });
 
 function setPlaygroundAssetCache(c: Context) {
-	c.header("Cache-Control", "public, no-transform, max-age=60, must-revalidate");
+	c.header("Cache-Control", "no-transform, no-cache, must-revalidate");
 }
-
-const PLAYGROUND_CHALLENGE = crypto.randomBytes(32).toString("hex");
 
 const CHALLENGE_ROUTES = ["/playground", "/terms", "/privacy"];
 
 app.on(["GET"], CHALLENGE_ROUTES, async (c: Context) => {
-	const fm = c.req.query("fm");
+	const vsRes = await applyVsChallenge(c);
+	if (vsRes) return vsRes;
 	c.header("Content-Type", "text/html");
 	c.header("Content-Encoding", "gzip");
 	c.header("Content-Security-Policy", "frame-ancestors 'self'");
-	if ((typeof fm === "string" && fm === PLAYGROUND_CHALLENGE) || playgroundChallenge === false) {
-		setPlaygroundAssetCache(c);
-		const host = (c.req.header("host") || "").toLowerCase();
-		const fwdProto = (c.req.header("x-forwarded-proto") || "").split(",")[0].trim();
-		const pageProto = fwdProto || (c.req.url.startsWith("https:") ? "https" : "http");
-		const apiBaseUrl = pageProto === "https" ? `https://${host}` : `http://${host}`;
-		const tsKeys = getTurnstileKeys(host);
-		// No trailing semicolon: the minified placeholder sits in a comma expression.
-		const stateJs = `window.API_BASE_URL = "${apiBaseUrl}";\nwindow.TURNSTILE_SITE_KEY = ${JSON.stringify(tsKeys.siteKey)}`;
-		const finalJs = mainJs.replace("{{SSR_STATE}}", stateJs);
+	setPlaygroundAssetCache(c);
+	const host = (c.req.header("host") || "").toLowerCase();
+	const fwdProto = (c.req.header("x-forwarded-proto") || "").split(",")[0].trim();
+	const pageProto = fwdProto || (c.req.url.startsWith("https:") ? "https" : "http");
+	const apiBaseUrl = pageProto === "https" ? `https://${host}` : `http://${host}`;
+	const tsKeys = getTurnstileKeys(host);
+	const stateJs = `window.API_BASE_URL = "${apiBaseUrl}";\nwindow.TURNSTILE_SITE_KEY = ${JSON.stringify(tsKeys.siteKey)}`;
+	const finalJs = mainJs.replace("{{SSR_STATE}}", stateJs);
+	const rendered = playgroundTemplateBase.replace("{{INLINE_CSS}}", inlineCss).replace("{{INLINE_CF}}", cfJs).replace("{{INLINE_JS}}", finalJs).replace(/\r?\n/g, " ");
 
-		// Collapse to a single line: newlines only exist inside static template literals/CSS, never JS statements.
-		const rendered = playgroundTemplateBase.replace("{{INLINE_CSS}}", inlineCss).replace("{{INLINE_CF}}", cfJs).replace("{{INLINE_JS}}", finalJs).replace(/\r?\n/g, " ");
-
-		return stream(c, async (s) => {
-			await s.write("");
-			await s.write(Bun.gzipSync(rendered));
-		});
-	}
-
-	if (fm) {
-		c.status(403);
-		return c.body(null);
-	}
-
-	c.header("Refresh", `0; url=${c.req.path}?fm=${PLAYGROUND_CHALLENGE}&l=1`);
-	c.status(200);
-	return c.body(Bun.gzipSync(challengeHtml));
+	return stream(c, async (s) => {
+		await s.write("");
+		await s.write(Bun.gzipSync(rendered));
+	});
 });
 
 ["/amc/terms", "/amc/privacy"].forEach((route) => {

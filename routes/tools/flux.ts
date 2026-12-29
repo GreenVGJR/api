@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { Buffer } from "buffer";
 const app = new Hono();
 
-import { aiImageFailure, applyVsChallenge } from "../../functions/httpRequest.js";
+import { aiImageFailure, applyVsChallenge, rateLimit } from "../../functions/httpRequest.js";
 import { proxyRedirect } from "../../functions/imageProxy.js";
 import { commonHeaders } from "../../functions/request.js";
 
@@ -20,6 +20,7 @@ app.get("/ai-image/flux_schnell", async (c) => {
 
 	const vsRes = await applyVsChallenge(c);
 	if (vsRes) return vsRes;
+	await rateLimit();
 	const CF_AID = process.env.CF_AID;
 	const CF_TOKEN = process.env.CF_TOKEN;
 
@@ -107,6 +108,7 @@ app.get("/ai-image/flux_klein", async (c) => {
 
 	const vsRes = await applyVsChallenge(c);
 	if (vsRes) return vsRes;
+	await rateLimit();
 
 	c.header("X-Route", "multi-modal.ai.cloudflare.com");
 	c.header("X-Enc-Data", "model:@cf/black-forest-labs/flux-2-klein-9b");
@@ -162,6 +164,7 @@ app.get("/ai-image/flux_dev", async (c) => {
 
 	const vsRes = await applyVsChallenge(c);
 	if (vsRes) return vsRes;
+	await rateLimit();
 
 	c.header("X-Route", "multi-modal.ai.cloudflare.com");
 	c.header("X-Enc-Data", "model:@cf/black-forest-labs/flux-2-dev");
@@ -217,6 +220,7 @@ const leonardoJsonEndpoint = async (c: any, model: string) => {
 
 	const vsRes = await applyVsChallenge(c);
 	if (vsRes) return vsRes;
+	await rateLimit();
 
 	c.header("X-Route", "multi-modal.ai.cloudflare.com");
 	c.header("X-Enc-Data", `model:${model}`);

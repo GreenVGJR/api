@@ -144,6 +144,7 @@ export const PERMISSION_KEYS: Record<string, bigint> = {
 	kick: 1n << 1n,
 	managechannels: 1n << 4n,
 	manageemojis: 1n << 30n,
+	manageguildexpressions: 1n << 30n,
 	manageevents: 1n << 33n,
 	managemessages: 1n << 13n,
 	managenicknames: 1n << 27n,
@@ -177,6 +178,10 @@ export const PERMISSION_KEYS: Record<string, bigint> = {
 	viewguildinsights: 1n << 19n,
 	voicedeafen: 1n << 23n,
 	voicemute: 1n << 22n,
+	useembeddedactivities: 1n << 39n,
+	viewcreatormonetizationanalytics: 1n << 41n,
+	createguildexpressions: 1n << 43n,
+	sendpolls: 1n << 49n,
 };
 
 export const DISCORD_CHANNEL_TYPES: Record<number, string> = {

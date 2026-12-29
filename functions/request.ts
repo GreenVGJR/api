@@ -12,6 +12,7 @@ import signTikTok, { solveTiktokWAF } from "./tiktok_signature/index.mjs";
 import { encrypt as webGnarlyEncrypt } from "./tiktok_signature/web_gnarly.mjs";
 // @ts-expect-error no types
 import { encrypt as webDynosaurEncrypt } from "./tiktok_signature/web_dynosaur.mjs";
+import { EDGE_TTS_TOKEN, generateSecMsGec } from "./edgeSecMsGec.js";
 import { encodeVisitorData, decodeVisitorData } from "./youtubeProto.js";
 import { getChallenge, BotGuardClient } from "bgutils-js/botguard";
 import { parseLooseJSON } from "bgutils-js/utils";
@@ -20426,6 +20427,110 @@ export const googleCloudTTS = async (text: string, lang: string): Promise<Buffer
 		console.error("googleCloudTTS error:", e);
 		return null;
 	}
+};
+function edgeTtsChunks(text: string): string[] {
+	const sentences = text.match(/[^.!?\n\r]+[.!?。！？]*\s*|[^.!?\n\r]+$/g) ?? [text];
+	const chunks: string[] = [];
+	let cur = "";
+	for (const s of sentences) {
+		if ((cur + s).length > 600 && cur.trim()) {
+			chunks.push(cur.trim());
+			cur = s;
+		} else cur += s;
+	}
+	if (cur.trim()) chunks.push(cur.trim());
+	return chunks.length ? chunks : [text];
+}
+function edgeTtsEscapeXml(s: string): string {
+	return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
+}
+function edgeTtsTimestamp(): string {
+	const d = new Date();
+	const days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+	const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+	const p2 = (n: number) => String(n).padStart(2, "0");
+	return `${days[d.getUTCDay()]} ${months[d.getUTCMonth()]} ${p2(d.getUTCDate())} ${d.getUTCFullYear()} ${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}:${p2(d.getUTCSeconds())} GMT+0000 (Coordinated Universal Time)`;
+}
+const edgeTTSOnce = async (text: string, voice: string): Promise<Buffer | null> => {
+	try {
+		const connectionId = crypto.randomUUID().replace(/-/g, "");
+		const wsUrl = `wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1?TrustedClientToken=${EDGE_TTS_TOKEN}&ConnectionId=${connectionId}&Sec-MS-GEC=${generateSecMsGec(EDGE_TTS_TOKEN)}&Sec-MS-GEC-Version=2-143.0.3650.75`;
+		const chunks = edgeTtsChunks(text);
+		const buffers: Buffer[] = [];
+		await new Promise<void>((resolve, reject) => {
+			const ws: any = new WebSocket(wsUrl, {
+				headers: {
+					"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0",
+					Origin: "chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold",
+					Pragma: "no-cache",
+					"Cache-Control": "no-cache",
+					"Accept-Encoding": "gzip, deflate, br, zstd",
+					"Accept-Language": "en-US,en;q=0.9",
+					Cookie: `muid=${crypto.randomUUID().replace(/-/g, "").toUpperCase()};`,
+				},
+			} as any);
+			ws.binaryType = "arraybuffer";
+			let idx = 0;
+			let settled = false;
+			let queue: Promise<void> = Promise.resolve();
+			const timer = setTimeout(() => done(new Error("edge tts timeout")), 120_000);
+			const done = (err?: any) => {
+				if (settled) return;
+				settled = true;
+				clearTimeout(timer);
+				try {
+					ws.close();
+				} catch {}
+				err ? reject(err) : resolve();
+			};
+			const sendChunk = () => {
+				if (idx >= chunks.length) {
+					done();
+					return;
+				}
+				const requestId = crypto.randomUUID().replace(/-/g, "");
+				const ssml = `<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='en-US'><voice name='${voice}'><prosody pitch='+0Hz' rate='+0%' volume='+0%'>${edgeTtsEscapeXml(chunks[idx])}</prosody></voice></speak>`;
+				ws.send(`X-RequestId:${requestId}\r\nContent-Type:application/ssml+xml\r\nX-Timestamp:${edgeTtsTimestamp()}Z\r\nPath:ssml\r\n\r\n${ssml}`);
+			};
+			ws.onopen = () => {
+				ws.send(`X-Timestamp:${edgeTtsTimestamp()}\r\nContent-Type:application/json; charset=utf-8\r\nPath:speech.config\r\n\r\n{"context":{"synthesis":{"audio":{"metadataoptions":{"sentenceBoundaryEnabled":"false","wordBoundaryEnabled":"false"},"outputFormat":"audio-24khz-48kbitrate-mono-mp3"}}}}\r\n`);
+				sendChunk();
+			};
+			ws.onmessage = (ev: any) => {
+				queue = queue.then(async () => {
+					const data = ev.data;
+					if (typeof data === "string") {
+						if (data.includes("Path:turn.end")) {
+							idx++;
+							sendChunk();
+						}
+					} else {
+						const ab = data instanceof Blob ? await data.arrayBuffer() : data;
+						if (ab instanceof ArrayBuffer && ab.byteLength >= 2) {
+							const bytes = new Uint8Array(ab);
+							const hlen = (bytes[0] << 8) | bytes[1];
+							buffers.push(Buffer.from(bytes.subarray(2 + hlen)));
+						}
+					}
+				});
+			};
+			ws.onerror = () => done(new Error("edge tts websocket error"));
+			ws.onclose = () => {
+				if (!settled && idx < chunks.length) done(new Error("edge tts websocket closed early"));
+			};
+		});
+		return buffers.length ? Buffer.concat(buffers) : null;
+	} catch (e: any) {
+		console.error("edgeTTS error:", e);
+		return null;
+	}
+};
+export const edgeTTS = async (text: string, voice: string): Promise<Buffer | null> => {
+	for (let attempt = 0; attempt < 2; attempt++) {
+		const buf = await edgeTTSOnce(text, voice);
+		if (buf?.length) return buf;
+	}
+	return null;
 };
 export const YTSuggest = async function YTSuggest(que: string) {
 	if (!que) return null;

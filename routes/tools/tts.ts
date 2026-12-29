@@ -2,7 +2,7 @@ import { Hono } from "hono";
 const app = new Hono();
 
 import { googleTTS } from "../../functions/request.js";
-import { blobDispatch } from "../../functions/httpRequest.js";
+import { blobDispatch, rateLimit } from "../../functions/httpRequest.js";
 
 app.get("/tts", async (c) => {
 	const query = c.req.query("q");
@@ -13,6 +13,7 @@ app.get("/tts", async (c) => {
 	}
 	const lang = c.req.query("lang") || "en";
 
+	await rateLimit();
 	const audio = await googleTTS(query, lang);
 	if (!audio) return c.json({ error: "Failed to synthesize speech" }, 202);
 

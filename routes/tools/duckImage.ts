@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 const app = new Hono();
 
-import { applyVsChallenge } from "../../functions/httpRequest.js";
+import { applyVsChallenge, rateLimit } from "../../functions/httpRequest.js";
 import { getIpHash, mimeExtension, storeProxyImage } from "../../functions/imageProxy.js";
 import { duckImage } from "../../functions/request.js";
 
@@ -28,6 +28,7 @@ app.get("/ai-image/gpt", async (c) => {
 	const vsRes = await applyVsChallenge(c);
 	if (vsRes) return vsRes;
 
+	await rateLimit();
 	c.header("X-Route", "duck.ai");
 
 	const partial: any[] = [];

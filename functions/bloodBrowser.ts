@@ -62,8 +62,47 @@ function buildArgs(opts: BloodScreenshotOptions): string[] {
 	return args;
 }
 
+const MAX_CONCURRENT_SCREENSHOTS = 2;
+let activeScreenshots = 0;
+const screenshotWaiters: Array<() => void> = [];
+
+async function acquireScreenshotSlot(): Promise<boolean> {
+	if (activeScreenshots < MAX_CONCURRENT_SCREENSHOTS) {
+		activeScreenshots++;
+		return true;
+	}
+	return await new Promise<boolean>((resolve) => {
+		const waiter = () => resolve(true);
+		screenshotWaiters.push(waiter);
+		setTimeout(() => {
+			const i = screenshotWaiters.indexOf(waiter);
+			if (i >= 0) {
+				screenshotWaiters.splice(i, 1);
+				resolve(false);
+			}
+		}, 30_000);
+	});
+}
+
+function releaseScreenshotSlot() {
+	const next = screenshotWaiters.shift();
+	if (next) next();
+	else activeScreenshots = Math.max(0, activeScreenshots - 1);
+}
+
 export async function bloodScreenshot(opts: BloodScreenshotOptions): Promise<BloodScreenshotReturn> {
-	const timeoutMs = opts.timeoutMs ?? 60000;
+	if (!(await acquireScreenshotSlot())) {
+		return { ok: false, error: "blood-browser busy, try again shortly", code: "busy" };
+	}
+	try {
+		return await bloodScreenshotInner(opts);
+	} finally {
+		releaseScreenshotSlot();
+	}
+}
+
+async function bloodScreenshotInner(opts: BloodScreenshotOptions): Promise<BloodScreenshotReturn> {
+	const timeoutMs = Math.min(Math.max(opts.timeoutMs ?? 60000, 1000), 120_000);
 	if (!opts.scale || opts.scale <= 0) opts = { ...opts, scale: 2 };
 	if (opts.dark === undefined) opts = { ...opts, dark: true };
 	if (!opts.width || opts.width <= 0) opts = { ...opts, width: 1920 };
@@ -78,7 +117,7 @@ export async function bloodScreenshot(opts: BloodScreenshotOptions): Promise<Blo
 	const args = buildArgs(opts);
 
 	const npxCmd = ((): string[] => {
-		const pkgArgs = ["-y", "@context-dot-dev/blood-browser", ...args];
+		const pkgArgs = ["-y", "@context-dot-dev/blood-browser@0.1.10", ...args];
 		if (process.platform === "win32") {
 			try {
 				const nodePath = (globalThis as any).Bun?.which?.("node") as string | undefined;

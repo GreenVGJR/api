@@ -47,11 +47,11 @@ app.get("/screenshot", async (c) => {
 			timeoutMs: Number.isFinite(timeout) && timeout > 0 ? timeout : 60000,
 		});
 	} catch (e: any) {
-		return c.json({ error: `Screenshot failed: ${e?.message || String(e)}` }, 502);
+		return c.json({ error: `Screenshot failed: ${e?.message || String(e)}` }, 202);
 	}
 
 	if (!result.ok) {
-		return c.json({ error: result.detail || result.error }, 502);
+		return c.json({ error: result.detail || result.error }, 202);
 	}
 
 	c.header("X-Route", "blood-browser");

@@ -47,7 +47,7 @@ function parseBloodBrowserError(stderrText: string): { code?: string; detail?: s
 	return { lastLine };
 }
 
-function buildArgs(opts: BloodScreenshotOptions): string[] {
+function buildBloodBrowserArgs(opts: BloodScreenshotOptions): string[] {
 	const args: string[] = ["screenshot", opts.url, "-o", "-"];
 	if (opts.width && opts.width > 0) args.push("--width", String(opts.width));
 	if (opts.height && opts.height > 0) args.push("--height", String(opts.height));
@@ -114,7 +114,7 @@ async function bloodScreenshotInner(opts: BloodScreenshotOptions): Promise<Blood
 		if (opts.scale > maxScale) opts = { ...opts, scale: Math.max(0.1, Math.floor(maxScale * 100) / 100) };
 	}
 
-	const args = buildArgs(opts);
+	const args = buildBloodBrowserArgs(opts);
 
 	const npxCmd = ((): string[] => {
 		const pkgArgs = ["-y", "@context-dot-dev/blood-browser@0.1.10", ...args];

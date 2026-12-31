@@ -12,8 +12,8 @@
 	},
 	"musicWasmChallenge": {
 		"mode": "enforce",
-		"ttlMs": 15000,
-		"difficulty": 18
+		"ttlMs": 5000,
+		"difficulty": 15
 	},
 	"turnstile": {
 		"enabled": true,

@@ -39,35 +39,35 @@ const CS64_FACTOR = 0x82893933;
 const CS64_ADJUSTMENT0 = 0xf2f90b1a;
 const CS64_ADJUSTMENT1 = 0x0b1a0000;
 
-function rotr(value: number, bits: number) {
+function sha256Rotr(value: number, bits: number) {
 	return ((value >>> bits) | (value << (32 - bits))) >>> 0;
 }
 
-function rol16(value: number) {
+function cs64Rol16(value: number) {
 	return ((value << 16) | (value >>> 16)) >>> 0;
 }
 
 function sigma0(value: number) {
-	return (rotr(value, 7) ^ rotr(value, 18) ^ (value >>> 3)) >>> 0;
+	return (sha256Rotr(value, 7) ^ sha256Rotr(value, 18) ^ (value >>> 3)) >>> 0;
 }
 
 function sigma1(value: number) {
-	return (rotr(value, 17) ^ rotr(value, 19) ^ (value >>> 10)) >>> 0;
+	return (sha256Rotr(value, 17) ^ sha256Rotr(value, 19) ^ (value >>> 10)) >>> 0;
 }
 
-function expandSchedule(words: number[], firstWord = 16) {
+function expandSha256Schedule(words: number[], firstWord = 16) {
 	for (let index = firstWord; index < 64; index += 1) {
 		words[index] = (sigma1(words[index - 2]) + words[index - 7] + sigma0(words[index - 15]) + words[index - 16]) >>> 0;
 	}
 }
 
-function compress(state: readonly number[], words: readonly number[], firstRound = 0) {
+function sha256Compress(state: readonly number[], words: readonly number[], firstRound = 0) {
 	const constants = firstRound === 14 ? SHA256_PREFIX_BLOCK_CONSTANTS : SHA256_ROUND_CONSTANTS;
 	let [a, b, c, d, e, f, g, h] = state;
 
 	for (let index = firstRound; index < 64; index += 1) {
-		const t1 = (h + (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) + (g ^ (e & (f ^ g))) + constants[index] + words[index]) >>> 0;
-		const t2 = ((rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) + ((a & b) | (c & (a | b)))) >>> 0;
+		const t1 = (h + (sha256Rotr(e, 6) ^ sha256Rotr(e, 11) ^ sha256Rotr(e, 25)) + (g ^ (e & (f ^ g))) + constants[index] + words[index]) >>> 0;
+		const t2 = ((sha256Rotr(a, 2) ^ sha256Rotr(a, 13) ^ sha256Rotr(a, 22)) + ((a & b) | (c & (a | b)))) >>> 0;
 		h = g;
 		g = f;
 		f = e;
@@ -82,7 +82,7 @@ function compress(state: readonly number[], words: readonly number[], firstRound
 }
 
 // State after the first block: the prefix plus the first seven payload bytes.
-function prefixBlockState(payload: Uint8Array) {
+function secMsGecPrefixBlockState(payload: Uint8Array) {
 	const words = new Array<number>(14).fill(0);
 	words.push((payload[0] << 16) | (payload[1] << 8) | payload[2]);
 	words.push(((payload[3] << 24) | (payload[4] << 16) | (payload[5] << 8) | payload[6]) >>> 0);
@@ -99,13 +99,13 @@ function prefixBlockState(payload: Uint8Array) {
 	}
 
 	words.push((sigma1(words[28]) + words[23] + sigma0(words[15]) + words[14] + SHA256_ROUND_14_ADJUSTMENT - SHA256_ROUND_CONSTANTS[14]) >>> 0);
-	expandSchedule(words, 31);
+	expandSha256Schedule(words, 31);
 
-	const working = compress(SHA256_PREFIX_STATE, words, 14);
+	const working = sha256Compress(SHA256_PREFIX_STATE, words, 14);
 	return SHA256_INITIAL.map((value, index) => (value + working[index]) >>> 0);
 }
 
-function sha256Digest(payload: Uint8Array) {
+function secMsGecSha256Digest(payload: Uint8Array) {
 	if (payload.length < 7) {
 		throw new Error("Sec-MS-GEC payload must contain at least seven bytes");
 	}
@@ -121,15 +121,15 @@ function sha256Digest(payload: Uint8Array) {
 	tailView.setUint32(tail.length - 8, Math.floor(bitLength / 2 ** 32));
 	tailView.setUint32(tail.length - 4, bitLength >>> 0);
 
-	let state = prefixBlockState(payload);
+	let state = secMsGecPrefixBlockState(payload);
 	for (let offset = 0; offset < tail.length; offset += 64) {
 		const words: number[] = [];
 		for (let index = 0; index < 16; index += 1) {
 			words.push(tailView.getUint32(offset + index * 4));
 		}
-		expandSchedule(words);
+		expandSha256Schedule(words);
 
-		const working = compress(state, words);
+		const working = sha256Compress(state, words);
 		state = state.map((value, index) => (value + working[index]) >>> 0);
 	}
 
@@ -141,7 +141,7 @@ function sha256Digest(payload: Uint8Array) {
 
 // Little-endian 32-bit words of a zero byte followed by the payload,
 // zero-padded to an even word count.
-function cs64Words(payload: Uint8Array) {
+function secMsGecCs64Words(payload: Uint8Array) {
 	const byteLength = Math.ceil((payload.length + 1) / 8) * 8;
 	const bytes = new Uint8Array(byteLength);
 	bytes.set(payload, 1);
@@ -154,7 +154,7 @@ function cs64Words(payload: Uint8Array) {
 	return words;
 }
 
-function cs64Digest(payload: Uint8Array, digest: Uint8Array) {
+function secMsGecCs64Digest(payload: Uint8Array, digest: Uint8Array) {
 	const digestView = new DataView(digest.buffer, digest.byteOffset, digest.byteLength);
 	const keyA = (digestView.getUint32(0, true) | 1) >>> 0;
 	const keyB = (digestView.getUint32(4, true) | 1) >>> 0;
@@ -162,10 +162,10 @@ function cs64Digest(payload: Uint8Array, digest: Uint8Array) {
 
 	const terms = CS64_COEFFICIENTS.map(([coefficient], index) => Math.imul(coefficient, factors[index % 2]) >>> 0);
 	const offsets = CS64_COEFFICIENTS.map(([, offset]) => offset);
-	cs64Words(payload).forEach((word, index) => {
+	secMsGecCs64Words(payload).forEach((word, index) => {
 		const even = index % 2 === 0;
 		let term = Math.imul(word, even ? keyA : keyB);
-		let offset = Math.imul(rol16(word), even ? 0xef0569fb : 0xc31713db);
+		let offset = Math.imul(cs64Rol16(word), even ? 0xef0569fb : 0xc31713db);
 		if (index === 0) {
 			term += Math.imul(CS64_ADJUSTMENT0, factors[0]);
 			offset += CS64_ADJUSTMENT1;
@@ -182,31 +182,31 @@ function cs64Digest(payload: Uint8Array, digest: Uint8Array) {
 		const x = terms[index];
 		const y = terms[index + 1];
 
-		let q = Math.imul(rol16((offsets[index] + x) >>> 0), 0x76f50f34) >>> 0;
-		swapAcc = (swapAcc + Math.imul(rol16(q), 0xc3efea97) + q) >>> 0;
-		q = Math.imul(rol16((offsets[index + 1] + y) >>> 0), 0x1881ce3c) >>> 0;
-		swapLast = (Math.imul(rol16(q), 0x35bd1ec9) + q) >>> 0;
+		let q = Math.imul(cs64Rol16((offsets[index] + x) >>> 0), 0x76f50f34) >>> 0;
+		swapAcc = (swapAcc + Math.imul(cs64Rol16(q), 0xc3efea97) + q) >>> 0;
+		q = Math.imul(cs64Rol16((offsets[index + 1] + y) >>> 0), 0x1881ce3c) >>> 0;
+		swapLast = (Math.imul(cs64Rol16(q), 0x35bd1ec9) + q) >>> 0;
 		swapAcc = (swapAcc + swapLast) >>> 0;
 
 		state = (Math.imul(state, keyA) + x) >>> 0;
-		state = Math.imul(rol16(state), 0xcf98b111) >>> 0;
-		state = Math.imul(rol16(state), 0x87085b9f) >>> 0;
-		state = Math.imul(rol16(state), 0x12ceb96d) >>> 0;
-		state = Math.imul(rol16(state), 0x257e1d83) >>> 0;
+		state = Math.imul(cs64Rol16(state), 0xcf98b111) >>> 0;
+		state = Math.imul(cs64Rol16(state), 0x87085b9f) >>> 0;
+		state = Math.imul(cs64Rol16(state), 0x12ceb96d) >>> 0;
+		state = Math.imul(cs64Rol16(state), 0x257e1d83) >>> 0;
 		acc = (acc + state) >>> 0;
 
 		let t = (Math.imul(state, keyB) + y) >>> 0;
-		t = Math.imul(rol16(t), 0xa27416f5) >>> 0;
-		t = Math.imul(rol16(t), 0xd38396ff) >>> 0;
-		t = Math.imul(rol16(t), 0x7c932b89) >>> 0;
-		state = Math.imul(rol16(t), 0xbfa49f69) >>> 0;
+		t = Math.imul(cs64Rol16(t), 0xa27416f5) >>> 0;
+		t = Math.imul(cs64Rol16(t), 0xd38396ff) >>> 0;
+		t = Math.imul(cs64Rol16(t), 0x7c932b89) >>> 0;
+		state = Math.imul(cs64Rol16(t), 0xbfa49f69) >>> 0;
 		acc = (acc + state) >>> 0;
 	}
 
 	return [(swapLast ^ state) >>> 0, (swapAcc ^ acc) >>> 0];
 }
 
-function toHex(bytes: Uint8Array) {
+function secMsGecHex(bytes: Uint8Array) {
 	return Array.from(bytes)
 		.map((byte) => byte.toString(16).padStart(2, "0"))
 		.join("")
@@ -215,12 +215,12 @@ function toHex(bytes: Uint8Array) {
 
 export function hashSecMsGecPayload(payload: string) {
 	const bytes = new TextEncoder().encode(payload);
-	const digest = sha256Digest(bytes);
+	const digest = secMsGecSha256Digest(bytes);
 	const checksum = new Uint8Array(8);
 	const checksumView = new DataView(checksum.buffer);
-	cs64Digest(bytes, digest).forEach((word, index) => checksumView.setUint32(index * 4, word, true));
+	secMsGecCs64Digest(bytes, digest).forEach((word, index) => checksumView.setUint32(index * 4, word, true));
 
-	return `${toHex(checksum)}-${toHex(digest)}`;
+	return `${secMsGecHex(checksum)}-${secMsGecHex(digest)}`;
 }
 
 export function generateSecMsGec(trustedClientToken: string, unixSeconds = Date.now() / 1000) {

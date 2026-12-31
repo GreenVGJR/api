@@ -15,7 +15,6 @@ import { getProxyImage, getIpHash } from "./functions/imageProxy.js";
 import { applyVsChallenge, blobDispatch } from "./functions/httpRequest.js";
 import { commonHeaders } from "./functions/types/headers.js";
 import { BACK_CHALLENGE_COOKIE, getBackChallengeValue, cookieChallengeIsValid } from "./functions/backChallenge.js";
-import { VS_COOKIE, VS_COOKIE_MAX_AGE, getVsTlsFingerprint, signVsCookie } from "./functions/vsChallenge.js";
 import { ipToNumber } from "./functions/musicChallenges.js";
 
 const originalHonoQuery = HonoRequest.prototype.query as (...args: any[]) => any;
@@ -445,7 +444,6 @@ const honoPackageJson = (() => {
 })();
 const robots = readText("public/robots.txt");
 const favicon = fs.readFileSync(path.join(__dirname, "public/favicon.ico"));
-const wfWebp = fs.readFileSync(path.join(__dirname, "public/wf.webp"));
 const playgroundTemplateSource = readText("html/playground.html");
 const mainJs = readText("html/main.min.js");
 const eagleWasmB64 = (() => {
@@ -778,12 +776,6 @@ app.get("/robots.txt", (c: Context) => {
 	return c.text(robots, 200);
 });
 
-app.get("/wf.webp", (c: Context) => {
-	c.header("Cache-Control", "public, max-age=86400, stale-while-revalidate=3600");
-	c.header("Content-Type", "image/webp");
-	return c.body(wfWebp);
-});
-
 function escapeMaintenanceHtml(s: string): string {
 	return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
@@ -801,6 +793,8 @@ if (maintenanceConfig?.enabled) {
 }
 
 app.get("/logs", async (c: Context) => {
+	const vsRes = await applyVsChallenge(c);
+	if (vsRes) return vsRes;
 	c.header("Cache-Control", "public, max-age=0, no-transform, must-revalidate");
 	c.header("Content-Type", "text/plain");
 	c.header("Refresh", "3");
@@ -884,20 +878,6 @@ app.get("/", async (c: Context) => {
 			return c.body(null, 406);
 		}
 		return createVfTokenResponse(c);
-	}
-	if (c.req.query("vs") !== undefined) {
-		if (!isWafChallengeActive(c.req.header("host"))) return c.json({ ok: true });
-		try {
-			const payload: any = await verify(c.req.query("vs") ?? "", getBackChallengeJwtKey(), "HS256");
-			const ua = c.req.header("user-agent") ?? "";
-			if (payload?.sub !== "vs-challenge" || payload?.ua !== ua) return c.body(null, 403);
-			const cookie = await signVsCookie(ua, getVsTlsFingerprint(c));
-			c.header("Set-Cookie", `${VS_COOKIE}=${cookie}; Path=/; SameSite=Lax; Max-Age=${VS_COOKIE_MAX_AGE}`);
-			c.header("Cache-Control", "no-store, no-transform");
-			return c.json({ ok: true });
-		} catch {
-			return c.body(null, 403);
-		}
 	}
 	if (c.req.query("json") !== undefined) {
 		if (!isPrivateHost && !(await verifyVfHeader(c))) {

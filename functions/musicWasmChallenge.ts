@@ -33,7 +33,7 @@ export function getMusicWasmMode(): MusicWasmMode {
 	return "shadow";
 }
 
-function getDifficulty(): number {
+function d7(): number {
 	const d = Number(cfg.difficulty ?? DEFAULT_DIFFICULTY);
 	if (!Number.isFinite(d)) return DEFAULT_DIFFICULTY;
 	return Math.min(24, Math.max(4, Math.floor(d)));
@@ -55,7 +55,7 @@ const sessions = new Map<string, WasmSession>();
 
 export const musicWasmStats = { attempts: 0, pass: 0, fail: 0 };
 
-function pruneSessions(): void {
+function p9(): void {
 	const now = Date.now();
 	for (const [id, entry] of sessions) if (entry.exp <= now) sessions.delete(id);
 }
@@ -74,48 +74,57 @@ const SEM = {
 	SWAP: 8,
 } as const;
 
-function randomU32(): number {
+function r4(): number {
 	return crypto.randomBytes(4).readUInt32LE(0);
 }
 
-function generateProgram(sid: string, key: Buffer, difficulty: number): Buffer {
-	// Wire opcode -> semantic opcode, randomly permuted per session.
+type ProgramTemplate = { opcodeMap: number[]; wireForSem: number[]; instrs: Array<{ sem: number; r1: number; r2: number; imm: number }> };
+
+function g9(): ProgramTemplate {
 	const wireForSem = new Array<number>(16);
 	const shuffled = Array.from({ length: 16 }, (_, i) => i);
 	for (let i = shuffled.length - 1; i > 0; i--) {
 		const j = crypto.randomInt(0, i + 1);
 		[shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
 	}
-	// shuffled[sem] = wire byte assigned to that semantic opcode.
 	for (let sem = 0; sem < 16; sem++) wireForSem[sem] = shuffled[sem];
 	const opcodeMap = new Array<number>(16);
 	for (let sem = 0; sem < 16; sem++) opcodeMap[wireForSem[sem]] = sem;
 
+	const choices = [SEM.SET, SEM.SET, SEM.XORI, SEM.ADDI, SEM.XOR, SEM.ADD, SEM.MUL, SEM.ROTL, SEM.SWAP, SEM.XOR];
+	const instrs: ProgramTemplate["instrs"] = [];
+	for (let i = 0; i < INSTR_COUNT; i++) {
+		const sem = choices[crypto.randomInt(0, choices.length)];
+		let imm: number;
+		if (sem === SEM.ROTL) imm = crypto.randomInt(1, 32);
+		else if (sem === SEM.SET) imm = r4();
+		else imm = crypto.randomInt(0, 2) === 0 ? crypto.randomInt(0, 256) : r4();
+		instrs.push({ sem, r1: crypto.randomInt(0, 8), r2: crypto.randomInt(0, 8), imm });
+	}
+	return { opcodeMap, wireForSem, instrs };
+}
+
+function b3(sid: string, key: Buffer, difficulty: number, t: ProgramTemplate): Buffer {
 	const sidBytes = Buffer.from(sid, "utf8");
 	const maskedKey = Buffer.alloc(32);
 	for (let i = 0; i < 32; i++) maskedKey[i] = key[i] ^ sidBytes[i % sidBytes.length] ^ ((i * 31) & 0xff);
 
-	const choices = [SEM.SET, SEM.SET, SEM.XORI, SEM.ADDI, SEM.XOR, SEM.ADD, SEM.MUL, SEM.ROTL, SEM.SWAP, SEM.XOR];
 	const instr = Buffer.alloc(INSTR_COUNT * 8);
 	for (let i = 0; i < INSTR_COUNT; i++) {
-		const sem = choices[crypto.randomInt(0, choices.length)];
+		const it = t.instrs[i];
 		const off = i * 8;
-		instr[off] = wireForSem[sem];
-		instr[off + 1] = crypto.randomInt(0, 8);
-		instr[off + 2] = crypto.randomInt(0, 8);
+		instr[off] = t.wireForSem[it.sem];
+		instr[off + 1] = it.r1;
+		instr[off + 2] = it.r2;
 		instr[off + 3] = 0;
-		let imm: number;
-		if (sem === SEM.ROTL) imm = crypto.randomInt(1, 32);
-		else if (sem === SEM.SET) imm = randomU32();
-		else imm = crypto.randomInt(0, 2) === 0 ? crypto.randomInt(0, 256) : randomU32();
-		instr.writeUInt32LE(imm >>> 0, off + 4);
+		instr.writeUInt32LE(it.imm >>> 0, off + 4);
 	}
 
 	const header = Buffer.alloc(56);
 	header.write("WVM1", 0, "utf8");
 	header[4] = 1;
 	header[5] = difficulty;
-	Buffer.from(opcodeMap).copy(header, 6);
+	Buffer.from(t.opcodeMap).copy(header, 6);
 	maskedKey.copy(header, 22);
 	header.writeUInt16LE(INSTR_COUNT, 54);
 	return Buffer.concat([header, instr]);
@@ -132,7 +141,7 @@ export function encodeWasmInputs(fields: string[]): Buffer {
 	return Buffer.concat(parts);
 }
 
-function parseWasmFields(inputs: Buffer): string[] {
+function p4(inputs: Buffer): string[] {
 	const fields: string[] = [];
 	let off = 0;
 	for (let i = 0; i < 5; i++) {
@@ -144,7 +153,7 @@ function parseWasmFields(inputs: Buffer): string[] {
 	return fields;
 }
 
-function seedRegs(inputs: Buffer): number[] {
+function s5(inputs: Buffer): number[] {
 	let s = 0x811c9dc5;
 	for (const b of inputs) {
 		s ^= b;
@@ -164,16 +173,16 @@ function seedRegs(inputs: Buffer): number[] {
 	return regs;
 }
 
-function simulateProgram(program: Buffer, inputs: Buffer): { state: Buffer; key: Buffer; difficulty: number } {
+function s9(program: Buffer, inputs: Buffer): { state: Buffer; key: Buffer; difficulty: number } {
 	const difficulty = program[5];
 	const opcodeMap = program.subarray(6, 22);
 	const maskedKey = program.subarray(22, 54);
 	const count = program.readUInt16LE(54);
-	const sid = Buffer.from(parseWasmFields(inputs)[0], "utf8");
+	const sid = Buffer.from(p4(inputs)[0], "utf8");
 	const key = Buffer.alloc(32);
 	for (let i = 0; i < 32; i++) key[i] = maskedKey[i] ^ sid[i % sid.length] ^ ((i * 31) & 0xff);
 
-	const regs = seedRegs(inputs);
+	const regs = s5(inputs);
 	for (let idx = 0; idx < count; idx++) {
 		const off = 56 + idx * 8;
 		const sem = opcodeMap[program[off]];
@@ -219,7 +228,7 @@ function simulateProgram(program: Buffer, inputs: Buffer): { state: Buffer; key:
 	return { state, key, difficulty };
 }
 
-function countZeroBits(digest: Buffer): number {
+function c8(digest: Buffer): number {
 	let bits = 0;
 	for (const byte of digest) {
 		if (byte === 0) bits += 8;
@@ -243,7 +252,7 @@ export type SolverStep = {
 };
 export type SolverSpec = { init: number; steps: SolverStep[] };
 
-function fnv1aU32OfString(s: string): number {
+function f6(s: string): number {
 	const b = Buffer.from(s, "utf8");
 	let h = 0x811c9dc5;
 	for (const byte of b) {
@@ -253,14 +262,14 @@ function fnv1aU32OfString(s: string): number {
 	return h >>> 0;
 }
 
-function sliceHashOf(src: string, start: number, lenRaw: number): number {
-	if (!src) return fnv1aU32OfString("");
+function s3(src: string, start: number, lenRaw: number): number {
+	if (!src) return f6("");
 	const st = start % Math.max(1, src.length);
 	const ln = 1 + (lenRaw % Math.max(1, src.length - st));
-	return fnv1aU32OfString(src.slice(st, st + ln));
+	return f6(src.slice(st, st + ln));
 }
 
-function rotl32(x: number, r: number): number {
+function r9(x: number, r: number): number {
 	const n = r & 31;
 	return n === 0 ? x >>> 0 : ((x << n) | (x >>> (32 - n))) >>> 0;
 }
@@ -268,7 +277,7 @@ function rotl32(x: number, r: number): number {
 export function computeSolverAgg(spec: SolverSpec, sources: string[]): string {
 	let x = spec.init >>> 0;
 	for (const st of spec.steps) {
-		const slice = sliceHashOf(sources[st.s] || "", st.a, st.b);
+		const slice = s3(sources[st.s] || "", st.a, st.b);
 		switch (st.op) {
 			case 0:
 				x = (x ^ st.c) >>> 0;
@@ -283,10 +292,10 @@ export function computeSolverAgg(spec: SolverSpec, sources: string[]): string {
 				x = (x ^ slice) >>> 0;
 				break;
 			case 4:
-				x = (x + rotl32(slice, st.r)) >>> 0;
+				x = (x + r9(slice, st.r)) >>> 0;
 				break;
 			case 5:
-				x = (rotl32(x, st.r) ^ st.c) >>> 0;
+				x = (r9(x, st.r) ^ st.c) >>> 0;
 				break;
 			case 6:
 				x = (x ^ (x >>> st.r)) >>> 0;
@@ -300,7 +309,7 @@ export function computeSolverAgg(spec: SolverSpec, sources: string[]): string {
 	return (x >>> 0).toString(16).padStart(8, "0");
 }
 
-function mulberry32(seed: number): () => number {
+function m5(seed: number): () => number {
 	let a = seed >>> 0;
 	return () => {
 		a = (a + 0x6d2b79f5) >>> 0;
@@ -311,8 +320,8 @@ function mulberry32(seed: number): () => number {
 	};
 }
 
-function generateSolverSpec(seedHex: string, sid: string): SolverSpec {
-	const rand = mulberry32(fnv1aU32OfString(seedHex + ":" + sid));
+function g5(seedHex: string, sid: string): SolverSpec {
+	const rand = m5(f6(seedHex + ":" + sid));
 	const steps: SolverStep[] = [];
 	for (let i = 0; i < 10; i++) {
 		const op = rand() % 8;
@@ -334,7 +343,7 @@ export function emitSolverPrelude(spec: SolverSpec): {
 	prelude: string;
 	chain: string;
 } {
-	const rand = mulberry32(fnv1aU32OfString("emit:" + spec.init + ":" + spec.steps.map((s) => s.op + "." + s.c + "." + s.r + "." + s.s + "." + s.a + "." + s.b).join(",")));
+	const rand = m5(f6("emit:" + spec.init + ":" + spec.steps.map((s) => s.op + "." + s.c + "." + s.r + "." + s.s + "." + s.a + "." + s.b).join(",")));
 	const used = new Set<string>();
 	const freshName = (): string => {
 		let n = "";
@@ -416,24 +425,39 @@ export function emitSolverPrelude(spec: SolverSpec): {
 
 // ---- session lifecycle (keyed by the same id/sid as musicVsChallenge) ----
 
+type PowWindow = { idx: number; key: Buffer; spec: SolverSpec; template: ProgramTemplate; difficulty: number };
+let powWindow: PowWindow | null = null;
+
+function w7(): PowWindow {
+	const idx = Math.floor(Date.now() / 300_000);
+	if (!powWindow || powWindow.idx !== idx) {
+		powWindow = {
+			idx,
+			key: crypto.randomBytes(32),
+			spec: g5(crypto.randomBytes(16).toString("hex"), ""),
+			template: g9(),
+			difficulty: d7(),
+		};
+	}
+	return powWindow;
+}
+
 export function createMusicWasmSession(id: string, sid: string, ip: string, ua: string): void {
-	pruneSessions();
+	p9();
 	if (sessions.size >= SESSION_MAX) {
 		const oldest = sessions.keys().next().value;
 		if (oldest !== undefined) sessions.delete(oldest);
 	}
-	const key = crypto.randomBytes(32);
-	const difficulty = getDifficulty();
-	const spec = generateSolverSpec(crypto.randomBytes(16).toString("hex"), sid);
+	const win = w7();
 	sessions.set(id, {
 		sid,
 		nonce: crypto.randomBytes(16).toString("base64url"),
 		ip,
 		ua,
-		key,
-		program: generateProgram(sid, key, difficulty),
-		difficulty,
-		spec,
+		key: win.key,
+		program: b3(sid, win.key, win.difficulty, win.template),
+		difficulty: win.difficulty,
+		spec: win.spec,
 		exp: Date.now() + SESSION_TTL,
 	});
 }
@@ -448,7 +472,7 @@ export function getMusicWasmLaunch(
 	difficulty: number;
 	spec: SolverSpec;
 } | null {
-	pruneSessions();
+	p9();
 	const entry = sessions.get(id);
 	if (!entry || entry.sid !== sid || entry.exp <= Date.now()) return null;
 	return {
@@ -469,7 +493,7 @@ export function verifyMusicWasmProof(args: { id: string | undefined; sid: string
 	};
 	const { id, sid, ua, ip, canvas, proof, counter, agg } = args;
 	if (!id || !sid || !canvas || !proof || counter === undefined) return fail();
-	pruneSessions();
+	p9();
 	const entry = sessions.get(id);
 	if (!entry) return fail();
 	sessions.delete(id);
@@ -484,11 +508,11 @@ export function verifyMusicWasmProof(args: { id: string | undefined; sid: string
 	if (!Number.isSafeInteger(counterNum) || counterNum < 0 || counterNum >= MAX_COUNTER) return fail();
 
 	const inputs = encodeWasmInputs([sid, entry.nonce, entry.ip, entry.ua, canvas]);
-	const sim = simulateProgram(entry.program, inputs);
+	const sim = s9(entry.program, inputs);
 	const counterBytes = Buffer.alloc(4);
 	counterBytes.writeUInt32LE(counterNum, 0);
 	const digest = crypto.createHash("sha256").update(sim.state).update(counterBytes).digest();
-	if (countZeroBits(digest) < sim.difficulty) return fail();
+	if (c8(digest) < sim.difficulty) return fail();
 
 	const preimage = [sid, entry.nonce, entry.ip, entry.ua, canvas, sim.state.toString("hex"), String(counterNum)].join("|");
 	const expected = crypto.createHmac("sha256", entry.key).update(preimage, "utf8").digest();
@@ -508,7 +532,7 @@ export const wasmChallengeStats = musicWasmStats;
 // per-session config, inlines the worker via Blob URL, and obfuscates the
 // whole script for inlining into the (blank) challenge pages.
 const WASM_WORKER_RAW = ['function b64urlToBytes(s){s=s.replace(/-/g,"+").replace(/_/g,"/");while(s.length%4)s+="=";const bin=atob(s);const out=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)out[i]=bin.charCodeAt(i);return out;}', "function encodeInputs(fields){const enc=new TextEncoder();let total=0;const parts=fields.map(function(f){const b=enc.encode(f);total+=2+b.length;return b;});const out=new Uint8Array(total);let off=0;for(const b of parts){out[off]=b.length&255;out[off+1]=(b.length>>8)&255;off+=2;out.set(b,off);off+=b.length;}return out;}", 'self.onmessage=async function(e){try{const d=e.data;const prog=b64urlToBytes(d.p);const inputs=encodeInputs([d.s,d.n,d.i,d.u,d.c]);const inst=await WebAssembly.instantiate(d.w,{});const exp=inst.instance.exports;function allocCopy(bytes){const ptr=exp.alloc(bytes.length);new Uint8Array(exp.memory.buffer,ptr,bytes.length).set(bytes);return ptr;}const progPtr=allocCopy(prog);const inPtr=allocCopy(inputs);const outPtr=exp.alloc(68);const written=exp.solve(progPtr,prog.length,inPtr,inputs.length,outPtr,68);if(written!==68)throw new Error("wasm solve failed "+written);const out=new Uint8Array(exp.memory.buffer,outPtr,68).slice();const proof=new TextDecoder().decode(out.subarray(0,64));const counter=new DataView(out.buffer,out.byteOffset,68).getUint32(64,true);self.postMessage({proof:proof,counter:String(counter)});}catch(err){self.postMessage({error:String(err&&err.message||err)});}};'].join("\n");
-const WASM_CLIENT_RAW = ["window.opener=null;", 'let __cfg=(typeof __embeddedCfg!=="undefined"?__embeddedCfg:null);let __src=[];let __agg="";', 'async function musicCanvasHash(){try{const c=document.createElement("canvas");c.width=240;c.height=120;const x=c.getContext("2d");if(!x)return "";const g=x.createLinearGradient(0,0,240,120);g.addColorStop(0,"#12ab34");g.addColorStop(1,"#0b3d91");x.fillStyle=g;x.fillRect(0,0,240,120);x.fillStyle="#ffffff";x.font="20px sans-serif";x.fillText("VGJR-WASM-12345",12,60);x.beginPath();x.arc(200,30,18,0,6.29);x.fill();const url=c.toDataURL("image/png");const buf=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(url));return Array.from(new Uint8Array(buf)).map(function(b){return b.toString(16).padStart(2,"0");}).join("");}catch(e){return "";}}', "function __wasmBytes(){const bin=atob(__wasmB64);const out=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)out[i]=bin.charCodeAt(i);return out.buffer;}", 'function solveWasm(cfg,canvas){return new Promise(function(resolve,reject){const worker=new Worker(URL.createObjectURL(new Blob([__WORKER_CODE_JSON__],{type:"text/javascript"})));const timer=setTimeout(function(){worker.terminate();reject(new Error("wasm timeout"));},10000);worker.onmessage=function(e){clearTimeout(timer);worker.terminate();if(e.data&&e.data.error)reject(new Error(e.data.error));else resolve({proof:e.data.proof,counter:e.data.counter});};worker.onerror=function(){clearTimeout(timer);worker.terminate();reject(new Error("wasm worker error"));};const __wb=__wasmBytes();worker.postMessage({p:cfg.p,s:cfg.s,n:cfg.n,i:cfg.ip,u:navigator.userAgent,c:canvas,w:__wb},[__wb]);});}', 'function fail(){if(__cfg&&__cfg.a==="reload")setTimeout(function(){location.reload();},2500);}', 'async function go(){try{if(!__cfg)throw new Error("Verification failed");let __canvas="";let __w=null;try{if(__cfg.p){__canvas=await musicCanvasHash();__src=[__cfg.i,__cfg.s,__cfg.ip,__cfg.n,__canvas];__SOLVER_CHAIN__const w=await solveWasm(__cfg,__canvas);__w=w;}}catch(e){if(__cfg.m==="enforce")throw e;}if(__cfg.a==="reload"){document.cookie="xwp="+[__cfg.i,__cfg.s,__w.proof,__w.counter,__agg,__canvas].join(".")+"; Path=/; SameSite=Lax; Max-Age=120";location.reload();return;}const res=await fetch(__cfg.u,{method:"POST",credentials:"same-origin",cache:"no-store",headers:{Accept:"application/json","Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({id:__cfg.i,sid:__cfg.s,wasmProof:__w?__w.proof:"",canvas:__canvas,counter:__w?__w.counter:"",agg:__agg})});const data=await res.json();if(!res.ok||!data.token)throw new Error(data.error||"Verification failed");const ch=new BroadcastChannel("vgjr-music-verify");ch.postMessage({type:"music-vs-verified",token:data.token});window.close();}catch(e){fail();}}', 'if(document.readyState==="complete")void go();else window.addEventListener("load",function(){void go();});'].join("\n");
+const WASM_CLIENT_RAW = ["window.opener=null;", 'let __cfg=(typeof __embeddedCfg!=="undefined"?__embeddedCfg:null);let __src=[];let __agg="";', 'async function musicCanvasHash(){try{const el=document.querySelector(".fluted");if(el){const cs=getComputedStyle(el);const src=[cs.backgroundImage,cs.backgroundColor,cs.backgroundSize,cs.backgroundPosition,el.clientWidth+"x"+el.clientHeight].join("|");const buf=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(src));return Array.from(new Uint8Array(buf)).map(function(b){return b.toString(16).padStart(2,"0");}).join("");}const c=document.createElement("canvas");c.width=240;c.height=120;const x=c.getContext("2d");if(!x)return "";const g=x.createLinearGradient(0,0,240,120);g.addColorStop(0,"#12ab34");g.addColorStop(1,"#0b3d91");x.fillStyle=g;x.fillRect(0,0,240,120);x.fillStyle="#ffffff";x.font="20px sans-serif";x.fillText("VGJR-WASM-12345",12,60);x.beginPath();x.arc(200,30,18,0,6.29);x.fill();const url=c.toDataURL("image/png");const buf=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(url));return Array.from(new Uint8Array(buf)).map(function(b){return b.toString(16).padStart(2,"0");}).join("");}catch(e){return "";}}', "function __wasmBytes(){const bin=atob(__wasmB64);const out=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)out[i]=bin.charCodeAt(i);return out.buffer;}", 'function solveWasm(cfg,canvas){return new Promise(function(resolve,reject){const worker=new Worker(URL.createObjectURL(new Blob([__WORKER_CODE_JSON__],{type:"text/javascript"})));const timer=setTimeout(function(){worker.terminate();reject(new Error("wasm timeout"));},10000);worker.onmessage=function(e){clearTimeout(timer);worker.terminate();if(e.data&&e.data.error)reject(new Error(e.data.error));else resolve({proof:e.data.proof,counter:e.data.counter});};worker.onerror=function(){clearTimeout(timer);worker.terminate();reject(new Error("wasm worker error"));};const __wb=__wasmBytes();worker.postMessage({p:cfg.p,s:cfg.s,n:cfg.n,i:cfg.ip,u:navigator.userAgent,c:canvas,w:__wb},[__wb]);});}', 'function fail(){if(__cfg&&__cfg.a==="reload")setTimeout(function(){location.reload();},2500);}', 'async function go(){try{if(!__cfg)throw new Error("Verification failed");let __canvas="";let __w=null;try{if(__cfg.p){__canvas=await musicCanvasHash();__src=[__cfg.i,__cfg.s,__cfg.ip,__cfg.n,__canvas];__SOLVER_CHAIN__const w=await solveWasm(__cfg,__canvas);__w=w;}}catch(e){if(__cfg.m==="enforce")throw e;}if(__cfg.a==="reload"){document.cookie="xwp="+[__cfg.i,__cfg.s,__w.proof,__w.counter,__agg,__canvas].join(".")+"; Path=/; SameSite=Lax; Max-Age=120";location.reload();return;}const res=await fetch(__cfg.u,{method:"POST",credentials:"same-origin",cache:"no-store",headers:{Accept:"application/json","Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({id:__cfg.i,sid:__cfg.s,wasmProof:__w?__w.proof:"",canvas:__canvas,counter:__w?__w.counter:"",agg:__agg})});const data=await res.json();if(!res.ok||!data.token)throw new Error(data.error||"Verification failed");const ch=new BroadcastChannel("vgjr-music-verify");ch.postMessage({type:"music-vs-verified",token:data.token});window.close();}catch(e){fail();}}', 'if(document.readyState==="complete")void go();else window.addEventListener("load",function(){void go();});'].join("\n");
 
 export function buildInlineWasmClientScript(cfg: Record<string, unknown> | null, spec?: SolverSpec | null): string {
 	const emitted = spec ? emitSolverPrelude(spec) : null;

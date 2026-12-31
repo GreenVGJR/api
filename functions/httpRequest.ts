@@ -446,7 +446,7 @@ export const applyVsChallenge = async (c: Context): Promise<Response | null> => 
 			});
 			if (ok) {
 				try {
-					const xfCookie = await signVsCookie(vsUa, getVsTlsFingerprint(c));
+					const xfCookie = await signVsCookie(vsUa, getVsTlsFingerprint(c), { path: c.req.path });
 					c.header("Set-Cookie", `${VS_COOKIE}=${xfCookie}; Path=/; SameSite=Lax; Max-Age=${VS_COOKIE_MAX_AGE}`);
 				} catch {}
 				c.header("Set-Cookie", "xwp=; Path=/; Max-Age=0", { append: true });

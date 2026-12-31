@@ -1347,24 +1347,19 @@ async function performRequest(targetUrl, retryCount = 0, vsPopupRetried = false)
     } catch {}
     response = await fetch(fetchUrl, fetchOptions);
     if (response.status === 412 && retryCount < 2) {
-      const vsToken = (response.headers.get("link") || "").match(/<\/?\?vs=([^>]+)>/)?.[1] ?? "";
       setStatus("yellow-400", "Verifying", "text-yellow-400");
       await new Promise((resolve) => {
-        const hasXf = () => /(?:^|;\s*)xf=/.test(document.cookie);
+        const xfBefore = document.cookie.match(/(?:^|;\s*)xf=([^;]*)/)?.[1] ?? "";
+        const hasXf = () => {
+          const cur = document.cookie.match(/(?:^|;\s*)xf=([^;]*)/)?.[1] ?? "";
+          return cur.length > 0 && cur !== xfBefore;
+        };
         if (hasXf()) return resolve();
-        let ticks = 0;
-        let fetched = false;
-        const iv = setInterval(async () => {
+        const iv = setInterval(() => {
           if (hasXf()) {
             clearInterval(iv);
             clearTimeout(to);
             return resolve();
-          }
-          if (!fetched && ++ticks >= 3 && vsToken) {
-            fetched = true;
-            try {
-              await fetch(new URL(`/?vs=${vsToken}`, fetchUrl).href, fetchOptions);
-            } catch {}
           }
         }, 400);
         const to = setTimeout(() => {

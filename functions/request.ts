@@ -9639,55 +9639,120 @@ export const instagramUser = async function instagramUser(que: string) {
 		if (!a) {
 			isFallback = true;
 
-			for (let attempt = 0; attempt < 2; attempt++) {
-				const req = await fetch(`https://www.instagram.com/api/v1/users/web_profile_info/?username=${encodeURIComponent(que)}`, {
+			const fetchEmbedUser = async (): Promise<any> => {
+				const res = await fetch(`https://www.instagram.com/${encodeURIComponent(que)}/embed/`, {
 					headers: {
 						...commonHeaders,
 						...instagramHeaders,
-						"X-ASBD-ID": "198387",
-						"X-IG-WWW-Claim": "0",
 					},
 				});
-
-				try {
-					const text = await req.text();
-					if (text && text.trim() !== "") {
-						const res = JSON.parse(text);
-						a = res?.data?.user;
+				const html = await res.text();
+				if (!html) return null;
+				const ctxMatch = /"contextJSON"\s*:\s*"((?:\\.|[^"\\])*)"/.exec(html);
+				if (ctxMatch) {
+					try {
+						const inner = JSON.parse(`"${ctxMatch[1]}"`);
+						const ctx = JSON.parse(inner)?.context;
+						if (ctx?.username) {
+							return {
+								username: ctx.username,
+								pk: ctx.owner_id || ctx.id || ctx.pk,
+								id: ctx.id,
+								full_name: ctx.full_name,
+								profile_pic_url: ctx.profile_pic_url,
+								profile_pic_url_hd: ctx.profile_pic_url_hd,
+								biography: ctx.biography,
+								is_verified: ctx.verified ?? ctx.is_verified,
+								follower_count: ctx.follower_count,
+								following_count: ctx.following_count,
+								media_count: ctx.media_count || ctx.post_count,
+							};
+						}
+					} catch {}
+				}
+				const scripts = [...html.matchAll(/<script type="application\/json"[^>]*data-sjs[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+				const findUser = (node: any, depth: number): any => {
+					if (depth > 8 || node === null || typeof node !== "object") return null;
+					if (!Array.isArray(node) && typeof node.username === "string" && node.username && (node.pk || node.id)) return node;
+					const entries = Array.isArray(node) ? node : Object.values(node);
+					for (const v of entries) {
+						const hit = findUser(v, depth + 1);
+						if (hit) return hit;
 					}
+					return null;
+				};
+				for (const s of scripts) {
+					try {
+						const hit = findUser(JSON.parse(s), 0);
+						if (hit) return hit;
+					} catch {}
+				}
+				return null;
+			};
+
+			const fetchGraphqlUser = async (pk?: string): Promise<any> => {
+				const variables = pk
+					? {
+							enable_integrity_filters: true,
+							id: pk,
+							__relay_internal__pv__PolarisCannesGuardianExperienceEnabledrelayprovider: true,
+							__relay_internal__pv__PolarisCASB976ProfileEnabledrelayprovider: false,
+							__relay_internal__pv__PolarisProfileInformTreatmentBannerEnabledrelayprovider: false,
+							__relay_internal__pv__PolarisWebSchoolsEnabledrelayprovider: false,
+							__relay_internal__pv__PolarisProfileRingsGradientEnabledrelayprovider: true,
+							__relay_internal__pv__PolarisLegalReportEnabledrelayprovider: false,
+							__relay_internal__pv__PolarisRepostsConsumptionEnabledrelayprovider: true,
+							__relay_internal__pv__PolarisShortDramaEnabledrelayprovider: true,
+						}
+					: { username: que };
+				const friendly = pk ? "PolarisProfilePageContentQuery" : "PolarisLoggedOutDesktopWWWProfileRootContentQuery";
+				const docId = pk ? "29442174885450179" : "28213089111615909";
+				const res = await fetch(`https://www.instagram.com/api/graphql`, {
+					method: "POST",
+					body: `__dyn=&__csr=&__hsdp=&__hblp=&__sjsp=&lsd=${keyInstagram?.lsd || ""}&fb_api_caller_class=RelayModern&fb_api_req_friendly_name=${friendly}${pk ? "&av=0&__d=www&__user=0&__a=1&__req=1&dpr=1&__ccg=GOOD&jazoest=26380&__spin_r=1061365716&__spin_b=trunk" : ""}&server_timestamps=true&variables=${encodeURIComponent(JSON.stringify(variables))}&doc_id=${docId}`,
+					headers: {
+						...commonHeaders,
+						...instagramHeaders,
+						Accept: "*/*",
+						"Content-Type": "application/x-www-form-urlencoded",
+						"Sec-Fetch-Site": "same-origin",
+						...(keyInstagram?.lsd ? { "X-FB-LSD": keyInstagram.lsd } : {}),
+						"X-ASBD-ID": "359341",
+					},
+				});
+				const res2 = await res.json().catch(() => null);
+				if (!res2) return null;
+				b = res2?.data?.user || res2?.data?.xig_user_by_username?.data?.user || res2?.data?.xig_user_by_username || res2?.data || res2;
+				return b?.user ? b.user : b;
+			};
+
+			for (let attempt = 0; attempt < 2 && !a; attempt++) {
+				try {
+					a = await fetchEmbedUser();
 				} catch {}
 
 				if (!a) {
-					const req2 = await fetch(`https://www.instagram.com/api/graphql`, {
-						method: "POST",
-						body: `__dyn=&__csr=&__hsdp=&__hblp=&__sjsp=&lsd=${keyInstagram?.lsd || ""}&fb_api_caller_class=RelayModern&fb_api_req_friendly_name=PolarisLoggedOutDesktopWWWProfileRootContentQuery&server_timestamps=true&variables=${encodeURIComponent(JSON.stringify({ username: que }))}&doc_id=28213089111615909`,
-						headers: {
-							...commonHeaders,
-							...instagramHeaders,
-							Accept: "*/*",
-							"Content-Type": "application/x-www-form-urlencoded",
-							"Sec-Fetch-Site": "same-origin",
-							...(keyInstagram?.lsd ? { "X-FB-LSD": keyInstagram.lsd } : {}),
-							"X-ASBD-ID": "359341",
-						},
-					});
 					try {
-						const res2 = await req2.json();
-						b = res2?.data?.xig_user_by_username || res2?.data?.user || res2?.data || res2;
-						a = b?.user ? b.user : b;
+						a = await fetchGraphqlUser();
 					} catch {}
 				}
 
-				if (a) break;
+				if (!a) {
+					try {
+						const pkUser: any = await fetchGraphqlUser();
+						const pk = pkUser?.pk;
+						if (pk) a = await fetchGraphqlUser(String(pk));
+					} catch {}
+				}
 			}
 		}
 
-		const source = a;
+		const source = a?.username ? a : b?.username ? b : a?.data?.user || a || b;
 		const formatted =
-			source && source.id
+			source && (source.id || source.pk)
 				? {
 						avatar_url: source.profile_pic_url_hd || source.profile_pic_url,
-						userid: source.id,
+						userid: source.pk || source.id,
 						username: source.username,
 						nickname: source.full_name,
 						profile_url: "https://www.instagram.com/" + source.username,
